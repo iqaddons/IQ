@@ -29,6 +29,7 @@ class NanoVGContext(private val stencilStrokes: Boolean = true) : Lifecycle {
         if (handle != 0L) {
             nvgDelete(handle)
             handle = 0L
+            NanoVGBackend.forgetContextImages()
         }
     }
 }

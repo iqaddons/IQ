@@ -1,5 +1,6 @@
 package net.iqaddons.mod.features.kuudra.waypoints;
 
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import net.iqaddons.mod.config.categories.PhaseFourConfig;
 import net.iqaddons.mod.events.impl.ChatReceivedEvent;
 import net.iqaddons.mod.events.impl.WorldRenderEvent;
@@ -114,6 +115,7 @@ public class IchorPoolWaypointFeature extends Feature {
     }
 
     private boolean isInstanceTransferMessage(@NotNull String message) {
+        if (KuudraChatTriggers.isPlayerChat(message)) return false;
         return message.contains("Sending to server")
                 || (message.contains("Starting in ") && message.contains(" seconds"));
     }

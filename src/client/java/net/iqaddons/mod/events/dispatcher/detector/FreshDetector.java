@@ -4,6 +4,7 @@ import lombok.extern.slf4j.Slf4j;
 import net.iqaddons.mod.events.Event;
 import net.iqaddons.mod.events.impl.ChatReceivedEvent;
 import net.iqaddons.mod.events.impl.skyblock.PlayerFreshEvent;
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import net.iqaddons.mod.utils.ScoreboardUtils;
 import net.iqaddons.mod.utils.StringUtils;
 import net.minecraft.client.Minecraft;
@@ -23,7 +24,8 @@ public class FreshDetector {
 
     public void detect(ChatReceivedEvent event, @NotNull String message, Consumer<Event> postEvent) {
         int buildProgress = getBuildingProgress();
-        if (message.contains(FRESH_TOOLS_MESSAGE)) {
+        // The perk line is a system message; a pasted copy in chat must not count as our own fresh.
+        if (KuudraChatTriggers.isSystemLineContaining(message, FRESH_TOOLS_MESSAGE)) {
             LocalPlayer player = client.player;
             if (player == null) return;
 

@@ -12,6 +12,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.lang.reflect.Field;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -51,6 +54,7 @@ public abstract class HudWidget extends SubscriptionOwner implements HudElement 
 
     private BooleanSupplier visibilityCondition = () -> true;
     private BooleanSupplier enabledSupplier = () -> true;
+    private @Nullable Field configField = null;
 
     private boolean active = false;
 
@@ -270,6 +274,31 @@ public abstract class HudWidget extends SubscriptionOwner implements HudElement 
 
     public void setEnabledSupplier(@NotNull BooleanSupplier supplier) {
         this.enabledSupplier = supplier;
+    }
+
+    /**
+     * Widgets that belong to a container screen (e.g. chest values) return true to be drawn in
+     * their own layer above the inventory instead of with the regular HUD.
+     */
+    public boolean isScreenForeground() {
+        return false;
+    }
+
+    /**
+     * Links this widget to the config option that controls it, so the HUD editor
+     * can open the config screen focused on that option (right-click a widget).
+     */
+    protected void setConfigTarget(@NotNull Class<?> owner, @NotNull String fieldName) {
+        try {
+            this.configField = owner.getDeclaredField(fieldName);
+        } catch (NoSuchFieldException e) {
+            this.configField = null;
+            log.warn("Widget {} config target not found: {}#{}", id, owner.getName(), fieldName);
+        }
+    }
+
+    public @Nullable Field getConfigField() {
+        return configField;
     }
 
     @Override

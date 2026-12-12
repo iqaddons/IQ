@@ -91,6 +91,7 @@ object IqHudEditorOverlay {
     private fun drawHelp(renderer: Renderer2D, height: Int, hasParent: Boolean) {
         val helpLines = arrayOf(
             HelpLine("Mouse", "Drag to move widget"),
+            HelpLine("Config", "[Right-click] Open widget settings"),
             HelpLine("Scale", "Scroll / + / -"),
             HelpLine("Position", "Arrow keys (Shift x5)"),
             HelpLine("Toggles", "[G] Grid | [S] Snap | [Y] Guides | [A] Align"),

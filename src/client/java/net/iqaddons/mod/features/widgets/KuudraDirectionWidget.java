@@ -30,6 +30,7 @@ public class KuudraDirectionWidget extends HudWidget {
         );
 
         setEnabledSupplier(() -> PhaseFourConfig.kuudraDirectionAlert);
+        setConfigTarget(PhaseFourConfig.class, "kuudraDirectionAlert");
         setVisibilityCondition(() -> {
             var phase = KuudraStateManager.get().phase();
             return phase == KuudraPhase.SKIP || phase == KuudraPhase.BOSS;

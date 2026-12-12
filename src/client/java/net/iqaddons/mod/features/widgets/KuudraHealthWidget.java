@@ -44,6 +44,7 @@ public class KuudraHealthWidget extends HudWidget {
         );
 
         setEnabledSupplier(() -> PhaseThreeConfig.kuudraHealthDisplay);
+        setConfigTarget(PhaseThreeConfig.class, "kuudraHealthDisplay");
 
         setVisibilityCondition(() -> {
             KuudraPhase phase = stateManager.phase();

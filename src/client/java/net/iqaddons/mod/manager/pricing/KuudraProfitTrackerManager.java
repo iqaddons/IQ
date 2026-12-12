@@ -83,6 +83,20 @@ public final class KuudraProfitTrackerManager {
         save();
     }
 
+    /**
+     * A High Class Archfiend Helmet roll on a chest that was already counted: a doubled drop
+     * adds its value once more, a deleted drop takes it back out.
+     */
+    public synchronized void onArchfiendRoll(boolean doubled, long value) {
+        expireSessionIfNeeded();
+
+        updateArchfiend(lifetime, doubled, value);
+        updateArchfiend(session, doubled, value);
+        lastKuudraActivityAt = System.currentTimeMillis();
+        lastSessionWarningAt = 0L;
+        save();
+    }
+
     public synchronized void resetSession() {
         session = new ProfitData();
         lastKuudraActivityAt = 0L;
@@ -195,6 +209,21 @@ public final class KuudraProfitTrackerManager {
 
         data.rerollCostCoins += Math.max(0L, rerollCost);
         data.profit -= Math.max(0L, rerollCost);
+    }
+
+    private void updateArchfiend(@NotNull ProfitData data, boolean doubled, long value) {
+        long safeValue = Math.max(0L, value);
+        if (doubled) {
+            data.archfiendDoubled++;
+            data.archfiendGainCoins += safeValue;
+            data.grossCoins += safeValue;
+            data.profit += safeValue;
+        } else {
+            data.archfiendDeleted++;
+            data.archfiendLossCoins += safeValue;
+            data.grossCoins -= safeValue;
+            data.profit -= safeValue;
+        }
     }
 
     private boolean hasData(@NotNull PersistentKuudraProfit persisted) {

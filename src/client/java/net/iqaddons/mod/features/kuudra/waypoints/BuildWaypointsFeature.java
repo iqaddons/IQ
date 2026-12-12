@@ -5,8 +5,11 @@ import net.iqaddons.mod.config.categories.PhaseTwoConfig;
 import net.iqaddons.mod.events.impl.ArmorStandRenderEvent;
 import net.iqaddons.mod.events.impl.ClientTickEvent;
 import net.iqaddons.mod.events.impl.WorldRenderEvent;
+import net.iqaddons.mod.events.impl.skyblock.supply.SupplyPlaceEvent;
+import net.iqaddons.mod.config.loader.PileConfigLoader;
 import net.iqaddons.mod.features.KuudraFeature;
 import net.iqaddons.mod.model.kuudra.KuudraPhase;
+import net.iqaddons.mod.model.spot.PileLocation;
 import net.iqaddons.mod.utils.EntityDetectorUtil;
 import net.iqaddons.mod.utils.StringUtils;
 import net.iqaddons.mod.utils.render.RenderColor;
@@ -36,12 +39,16 @@ public class BuildWaypointsFeature extends KuudraFeature {
     private static final RenderColor COLOR_81_100 = new RenderColor(125, 218, 88, 255);
 
     private List<BuildPile> buildPiles = List.of();
+    /** Pile block positions captured at 6/6, used until the build progress stands show up. */
+    private List<Vec3> suppliesDonePiles = List.of();
 
     public BuildWaypointsFeature() {
         super(
                 "buildOverlay",
                 "Build Overlay",
                 () -> PhaseTwoConfig.buildHelper,
+                // Also active in Supplies so the pile blocks can show right after the 6/6.
+                KuudraPhase.SUPPLIES,
                 KuudraPhase.BUILD
         );
     }
@@ -49,20 +56,40 @@ public class BuildWaypointsFeature extends KuudraFeature {
     @Override
     protected void onKuudraActivate() {
         buildPiles = List.of();
+        suppliesDonePiles = List.of();
 
         subscribe(ClientTickEvent.class, this::onTick);
         subscribe(WorldRenderEvent.class, this::onRender);
         subscribe(ArmorStandRenderEvent.class, this::onArmorStandRender);
+        subscribe(SupplyPlaceEvent.class, this::onSupplyPlace);
     }
 
     @Override
     protected void onKuudraDeactivate() {
         buildPiles = List.of();
+        suppliesDonePiles = List.of();
+    }
+
+    private void onSupplyPlace(@NotNull SupplyPlaceEvent event) {
+        if (event.currentSupply() < 6 || !suppliesDonePiles.isEmpty()) return;
+
+        suppliesDonePiles = PileConfigLoader.get().load().stream()
+                .map(PileLocation::position)
+                .toList();
+    }
+
+    private boolean isBuildPhase() {
+        return currentPhase() == KuudraPhase.BUILD;
+    }
+
+    private boolean showSuppliesDoneBlocks() {
+        return PhaseTwoConfig.buildHelperOnSuppliesDone && !suppliesDonePiles.isEmpty();
     }
 
     private void onTick(@NotNull ClientTickEvent event) {
         if (!event.isInGame()) return;
         if (!event.isNthTick(2)) return;
+        if (!isBuildPhase() && !showSuppliesDoneBlocks()) return;
 
         List<BuildPile> newPiles = new ArrayList<>();
         for (ArmorStand stand : EntityDetectorUtil.getAllArmorStands()) {
@@ -77,6 +104,7 @@ public class BuildWaypointsFeature extends KuudraFeature {
     }
 
     private void onArmorStandRender(@NotNull ArmorStandRenderEvent event) {
+        if (!isBuildPhase()) return;
         if (!PhaseTwoConfig.hideDefaultBuildPileText) return;
         if (!PhaseTwoConfig.hideDefaultBuildPileTextConfig.anyEnabled()) return;
 
@@ -149,6 +177,11 @@ public class BuildWaypointsFeature extends KuudraFeature {
     }
 
     private void onRender(@NotNull WorldRenderEvent event) {
+        if (!isBuildPhase() || buildPiles.isEmpty()) {
+            renderSuppliesDoneBlocks(event);
+            return;
+        }
+
         for (BuildPile pile : buildPiles) {
             var progressColor = getColorForProgress(pile.progress);
 
@@ -159,6 +192,25 @@ public class BuildWaypointsFeature extends KuudraFeature {
 
             Vec3 textPos = new Vec3(pile.position.x, pile.position.y + 2.0, pile.position.z);
             event.drawText(textPos, Component.literal(pile.displayName), 0.05f, true, progressColor);
+        }
+    }
+
+    /** Between the 6/6 and the build: only the base block, on the progress stand when it exists. */
+    private void renderSuppliesDoneBlocks(@NotNull WorldRenderEvent event) {
+        if (!showSuppliesDoneBlocks()) return;
+
+        RenderColor color = RenderColor.fromArgb(PhaseTwoConfig.buildHelperSuppliesDoneColor)
+                .withOpacity(PhaseTwoConfig.buildHelperOpacity);
+        if (!buildPiles.isEmpty()) {
+            for (BuildPile pile : buildPiles) {
+                Vec3 corner = new Vec3(pile.position.x - 0.5, pile.position.y, pile.position.z - 0.5);
+                event.drawStyledBox(AABB.unitCubeFromLowerCorner(corner), false, color, WorldRenderUtils.RenderStyle.BOTH);
+            }
+            return;
+        }
+
+        for (Vec3 corner : suppliesDonePiles) {
+            event.drawStyledBox(AABB.unitCubeFromLowerCorner(corner), false, color, WorldRenderUtils.RenderStyle.BOTH);
         }
     }
 

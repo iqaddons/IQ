@@ -8,6 +8,93 @@
       "chars": [
         "\uE000"
       ]
+    },
+    {
+      "type": "bitmap",
+      "file": "iq:chat/iq.png",
+      "ascent": 7,
+      "height": 7,
+      "chars": [
+        "\uE001"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "iq:chat/discord.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\uE002"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "iq:chat/wr_daily.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\uE010"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "iq:chat/wr_weekly.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\uE011"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "iq:chat/wr_monthly.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\uE012"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "iq:chat/wr_lifetime.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\uE013"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "iq:chat/wr_shine.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\uE014"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "iq:chat/badge_bughunter.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\uE020"
+      ]
+    },
+    {
+      "type": "bitmap",
+      "file": "iq:chat/badge_bughunter_shine.png",
+      "ascent": 7,
+      "height": 8,
+      "chars": [
+        "\uE021"
+      ]
+    },
+    {
+      "type": "space",
+      "advances": {
+        "\uE0F0": -9
+      }
     }
   ]
 }

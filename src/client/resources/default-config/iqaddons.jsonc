@@ -35,6 +35,16 @@
     "waypointStyle": "OUTLINE"
   },
   "discordRichPresence": true,
+  "rpcRunLine1": "Tier",
+  "rpcRunLine2": "Phase",
+  "rpcLobbyLine1": "SessionRuns",
+  "rpcLobbyLine2": "Party",
+  "rpcImageText": "Off",
+  "rpcShowTimer": true,
+  "rpcProfileButton": false,
+  "iqChat": true,
+  "iqChatShowDiscord": true,
+  "iqChatMentionSound": true,
   "Kuudra Utilities": {
     "customSplits": true,
     "splitColorConfig": {
@@ -169,6 +179,7 @@
     "supplyWaypointsConfig": {
       "supplyWaypointColor": -1677659649,
       "supplyWaypointBoxSize": 1.0,
+      "hideSupplyCrate": false,
       "supplyHitBox": true,
       "supplyInteractionBoxColor": 1510004735,
       "supplyInteractionBoxRange": true,
@@ -196,6 +207,7 @@
     "etherwarpWaypointsConfig": {
       "etherwarpWaypointRenderStyle": "TOP",
       "etherwarpWaypointColor": -1275002881,
+      "etherwarpWaypointSize": 0,
       "etherwarpWaypointText": true,
       "etherwarpWaypointTextPosition": "BELOW",
       "etherwarpWaypointTextScale": 0.06083702,
@@ -203,13 +215,14 @@
       "etherwarpWaypointDynamicRender": true,
       "etherwarpWaypointDynamicActiveColor": -598343851,
       "etherwarpWaypointDynamicInactiveColor": -1761651371,
-      "etherwarpWaypointTracer": true
+      "etherwarpWaypointTracer": false
     },
     "supplyPlacementEfficiency": false,
     "supplyRecoverMessage": true,
     "noPreAlert": true,
     "secondSupplyAlert": true,
     "supplyGiantHitboxAlert": true,
+    "supplyGiantHitboxTitle": true,
     "supplyGiantHitboxStyle": "BOTH"
   },
   "Phase 2 - Build": {
@@ -252,7 +265,7 @@
     "eatenTimer": true,
     "eatenTimerConfig": {
       "timerType": "TIMER_SECONDS",
-      "startMode": "COUNTDOWN_START",
+      "startMode": "BLINDNESS_EFFECT",
       "hideDefaultCountdown": false
     },
     "kuudraHealthDisplay": true,
@@ -300,7 +313,7 @@
     "backboneAdvanceTicks": 0,
     "dangerZoneAlert": false,
     "ichorPoolArea": true,
-    "kuudraDistanceDisplay": true,
+    "kuudraDistanceDisplay": false,
     "kuudraDistanceConfig": {
       "throwBoneAlert": true,
       "greenMinDistance": 12.0,

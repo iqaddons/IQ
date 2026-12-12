@@ -29,6 +29,8 @@ public class AuctionPriceProvider implements PriceProvider {
     private static final String LOWEST_BIN_ENDPOINT = "https://sky.coflnet.com/api/prices/neu";
     private static final String ITEM_LOWEST_BIN_ENDPOINT = "https://sky.coflnet.com/api/auctions/tag/%s/active/bin";
     private static final long TARGETED_CACHE_MS = 60_000L;
+    private static final String USER_AGENT = "IQAddons/1.0.8 (Minecraft 26.3)";
+    private static final int ERROR_BODY_LOG_LIMIT = 300;
 
     private final HttpClient httpClient;
     private final Map<String, Double> prices = new ConcurrentHashMap<>();
@@ -79,6 +81,8 @@ public class AuctionPriceProvider implements PriceProvider {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(LOWEST_BIN_ENDPOINT))
                     .timeout(Duration.ofSeconds(8))
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "application/json")
                     .GET()
                     .build();
 
@@ -90,7 +94,7 @@ public class AuctionPriceProvider implements PriceProvider {
             }
 
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new IOException("Lowest BIN API returned status " + response.statusCode());
+                throw new IOException("Lowest BIN API returned " + describeFailure(response));
             }
 
             prices.putAll(parsePrices(response.body()));
@@ -112,6 +116,8 @@ public class AuctionPriceProvider implements PriceProvider {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(ITEM_LOWEST_BIN_ENDPOINT.formatted(encodedItemId)))
                     .timeout(Duration.ofSeconds(8))
+                    .header("User-Agent", USER_AGENT)
+                    .header("Accept", "application/json")
                     .GET()
                     .build();
 
@@ -122,14 +128,14 @@ public class AuctionPriceProvider implements PriceProvider {
             }
 
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                log.debug("Targeted BIN lookup for {} returned status {}", itemId, response.statusCode());
+                log.warn("Targeted BIN lookup for {} returned {}", itemId, describeFailure(response));
                 return;
             }
 
             parseLowestBinPrice(response.body()).ifPresent(price -> prices.put(itemId, price));
             backoffMs = 10 * 60 * 1000L;
         } catch (Exception e) {
-            log.debug("Failed targeted BIN refresh for {}", itemId, e);
+            log.warn("Failed targeted BIN refresh for {}", itemId, e);
         } finally {
             targetedRefreshesInFlight.remove(itemId);
         }
@@ -146,6 +152,23 @@ public class AuctionPriceProvider implements PriceProvider {
         backoffMs = Math.min(backoffMs * 2, 60 * 60 * 1000L);
         rateLimitedUntil.set(System.currentTimeMillis() + retryAfterMs);
         log.warn("Lowest BIN API rate limited (429), backing off for {} seconds", retryAfterMs / 1000L);
+    }
+
+    /**
+     * Builds a diagnostic summary of a non-2xx response so the log shows why the API refused us
+     * (status, Cloudflare ray id, auth challenge and a truncated body).
+     */
+    private static String describeFailure(HttpResponse<String> response) {
+        String body = response.body() == null ? "" : response.body().replaceAll("\\s+", " ").trim();
+        if (body.length() > ERROR_BODY_LOG_LIMIT) {
+            body = body.substring(0, ERROR_BODY_LOG_LIMIT) + "...";
+        }
+        return "status " + response.statusCode()
+                + " [server=" + response.headers().firstValue("server").orElse("-")
+                + ", cf-ray=" + response.headers().firstValue("cf-ray").orElse("-")
+                + ", www-authenticate=" + response.headers().firstValue("www-authenticate").orElse("-")
+                + ", version=" + response.version()
+                + "] body: " + (body.isEmpty() ? "<empty>" : body);
     }
 
     private static Map<String, Double> parsePrices(String payload) {

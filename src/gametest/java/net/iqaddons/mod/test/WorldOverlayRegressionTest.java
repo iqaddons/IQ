@@ -29,7 +29,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Guards camera-facing transforms and through-wall Pile rendering on 26.3. */
+/** Guards camera-facing transforms and depth-tested Pile rendering on 26.3. */
 public final class WorldOverlayRegressionTest implements FabricClientGameTest {
 
     @Override
@@ -110,8 +110,7 @@ public final class WorldOverlayRegressionTest implements FabricClientGameTest {
                 CameraRenderState camera = new CameraRenderState();
                 camera.pos = Vec3.ZERO;
                 WorldRenderEvent event = new WorldRenderEvent(
-                        emptyCollector(), null, new PoseStack(), camera,
-                        deltaTracker
+                        emptyCollector(), null, new PoseStack(), camera, deltaTracker
                 );
                 invokePileRender(new PileWaypointsFeature(), event);
                 batch.flush(emptyCollector());
@@ -120,8 +119,8 @@ public final class WorldOverlayRegressionTest implements FabricClientGameTest {
             }
             if (capture.geometryPhases.isEmpty()
                     || capture.geometryPhases.stream().anyMatch(
-                    phase -> phase != WorldOverlayLayerPolicy.RenderPhase.ALWAYS_ON_TOP)) {
-                failures.add("Pile box and beam must be submitted as through-wall geometry");
+                    phase -> phase == WorldOverlayLayerPolicy.RenderPhase.ALWAYS_ON_TOP)) {
+                failures.add("Pile box and beam must be depth-tested, not through-wall geometry");
             }
         } finally {
             state.reloadPileLocations(previousPiles);

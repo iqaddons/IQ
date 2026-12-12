@@ -1,5 +1,6 @@
 package net.iqaddons.mod.features.widgets;
 
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import lombok.extern.slf4j.Slf4j;
 import net.iqaddons.mod.config.categories.PhaseOneConfig;
 import net.iqaddons.mod.events.impl.ChatReceivedEvent;
@@ -14,12 +15,20 @@ import net.iqaddons.mod.hud.element.HudWidget;
 import net.iqaddons.mod.manager.KuudraStateManager;
 import net.iqaddons.mod.manager.SupplyStateManager;
 import net.iqaddons.mod.model.kuudra.KuudraPhase;
+import net.iqaddons.mod.features.kuudra.miscellaneous.SupplyPlacementEfficiencyFeature;
 import net.iqaddons.mod.utils.ScoreboardUtils;
+import net.iqaddons.mod.utils.StringUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static net.iqaddons.mod.IQConstants.KUUDRA_AREA_ID;
 import static net.iqaddons.mod.IQConstants.SKYBLOCK_AREA_ID;
@@ -29,10 +38,16 @@ public class SupplyTimerWidget extends HudWidget {
 
     private static final long SUPPLY_SPAWN_COUNTDOWN_MS = 8850L;
     private static final long INSTANCE_EXIT_CONFIRMATION_MS = 1200L;
+    private static final long PENDING_DELAY_TTL_MS = 5000L;
+    private static final Pattern PLACEMENT_DELAY_PATTERN = Pattern.compile(
+            "^Party > (?:\\[[^]]+] )?([A-Za-z0-9_]+): .*?Supply placed (\\d+(?:\\.\\d+)?)s",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private final SupplyStateManager supplyState = SupplyStateManager.get();
 
     private final List<SupplyPickupEntry> pickupHistory = Collections.synchronizedList(new ArrayList<>());
+    private final Map<String, PendingDelay> pendingPlacementDelays = new ConcurrentHashMap<>();
     private volatile boolean persistUntilInstanceChange = false;
     private volatile boolean runWindowInitialized = false;
     private long supplySpawnCountdownEndMillis = -1L;
@@ -48,6 +63,7 @@ public class SupplyTimerWidget extends HudWidget {
         );
 
         setEnabledSupplier(() -> PhaseOneConfig.supplyTimers);
+        setConfigTarget(PhaseOneConfig.class, "supplyTimers");
         setVisibilityCondition(() -> {
             var phase = KuudraStateManager.get().phase();
             boolean inTrackedPhases = KuudraPhase.isOneOf(
@@ -60,12 +76,12 @@ public class SupplyTimerWidget extends HudWidget {
 
         setExampleLines(List.of(
                 HudLine.of("§b§lSupply Times §8[§a4§8/§a6§8]"),
-                HudLine.of("§bDarkJota §8(1/6) §f§l14.85s"),
-                HudLine.of("§aPeHenrii §8(2/6) §f§l15.23s"),
-                HudLine.of("§bckac10 §8(3/6) §f§l15.39s"),
-                HudLine.of("§amennytb §8(4/6) §f§l16.04s"),
-                HudLine.of("§bDarkJota §8(5/6) §9§l21.55s"),
-                HudLine.of("§bckac10 §8(6/6) §9§l22.48s")
+                HudLine.of("§bDarkJota §8(1/6) §f§l14.85s §8(§50.08s§8)"),
+                HudLine.of("§aPeHenrii §8(2/6) §f§l15.23s §8(§90.21s§8)"),
+                HudLine.of("§bckac10 §8(3/6) §f§l15.39s §8(§a0.44s§8)"),
+                HudLine.of("§amennytb §8(4/6) §f§l16.04s §8(§f?§8)"),
+                HudLine.of("§bDarkJota §8(5/6) §9§l21.55s §8(§e0.92s§8)"),
+                HudLine.of("§bckac10 §8(6/6) §9§l22.48s §8(§c2.81s§8)")
         ));
     }
 
@@ -95,6 +111,7 @@ public class SupplyTimerWidget extends HudWidget {
 
     private void resetLocalState() {
         pickupHistory.clear();
+        pendingPlacementDelays.clear();
         supplySpawnCountdownEndMillis = -1L;
         clearPendingExit();
     }
@@ -173,9 +190,47 @@ public class SupplyTimerWidget extends HudWidget {
     }
 
     private void onChatReceived(@NotNull ChatReceivedEvent event) {
-        if (isInstanceTransferMessage(event.getStrippedMessage())) {
+        String stripped = event.getStrippedMessage();
+        if (isInstanceTransferMessage(stripped)) {
             resetOnInstanceChange();
+            return;
         }
+
+        Matcher matcher = PLACEMENT_DELAY_PATTERN.matcher(stripped);
+        if (matcher.find()) {
+            onPlacementDelay(matcher.group(1), Double.parseDouble(matcher.group(2)));
+        }
+    }
+
+    // Tracked by the "Supply placed" text only, so other mods' messages (without [IQ]) also match.
+    private void onPlacementDelay(@NotNull String playerName, double delaySeconds) {
+        synchronized (pickupHistory) {
+            for (int i = pickupHistory.size() - 1; i >= 0; i--) {
+                SupplyPickupEntry entry = pickupHistory.get(i);
+                if (entry.placementDelay() == null && isSamePlayer(entry.playerName(), playerName)) {
+                    pickupHistory.set(i, entry.withPlacementDelay(delaySeconds));
+                    updateDisplay();
+                    return;
+                }
+            }
+        }
+
+        // Party message arrived before the supply placement message: keep it for the next entry.
+        pendingPlacementDelays.put(playerName.toLowerCase(Locale.ROOT),
+                new PendingDelay(delaySeconds, System.currentTimeMillis()));
+    }
+
+    private @Nullable Double consumePendingDelay(@NotNull String formattedPlayerName) {
+        String key = StringUtils.stripFormatting(formattedPlayerName).strip().toLowerCase(Locale.ROOT);
+        PendingDelay pending = pendingPlacementDelays.remove(key);
+        if (pending == null || System.currentTimeMillis() - pending.receivedAt() > PENDING_DELAY_TTL_MS) {
+            return null;
+        }
+        return pending.delaySeconds();
+    }
+
+    private static boolean isSamePlayer(@NotNull String formattedName, @NotNull String plainName) {
+        return StringUtils.stripFormatting(formattedName).strip().equalsIgnoreCase(plainName);
     }
 
     private void resetOnInstanceChange() {
@@ -220,6 +275,7 @@ public class SupplyTimerWidget extends HudWidget {
     }
 
     private boolean isInstanceTransferMessage(@NotNull String message) {
+        if (KuudraChatTriggers.isPlayerChat(message)) return false;
         return message.contains("Sending to server")
                 || (message.contains("Starting in ") && message.contains(" seconds"));
     }
@@ -235,7 +291,8 @@ public class SupplyTimerWidget extends HudWidget {
                 event.playerName(),
                 displayColor,
                 event.currentSupply(),
-                event.placedAt()
+                event.placedAt(),
+                consumePendingDelay(event.playerName())
         ));
 
         updateDisplay();
@@ -273,12 +330,16 @@ public class SupplyTimerWidget extends HudWidget {
             return;
         }
 
-        for (SupplyPickupEntry entry : pickupHistory) {
-            addLine(HudLine.of(String.format(
-                    "%s §8(%d/6) %s%.2fs",
-                    entry.playerName(), entry.supplyNumber(),
-                    entry.color, entry.pickupAt()
-            )));
+        synchronized (pickupHistory) {
+            for (SupplyPickupEntry entry : pickupHistory) {
+                addLine(HudLine.of(String.format(
+                        Locale.US,
+                        "%s §8(%d/6) %s%.2fs%s",
+                        entry.playerName(), entry.supplyNumber(),
+                        entry.color(), entry.pickupAt(),
+                        formatPlacementDelay(entry.placementDelay())
+                )));
+            }
         }
 
         markDimensionsDirty();
@@ -306,11 +367,29 @@ public class SupplyTimerWidget extends HudWidget {
         return "§c";
     }
 
+    private @NotNull String formatPlacementDelay(@Nullable Double delaySeconds) {
+        if (!PhaseOneConfig.SupplyTimesConfig.placementDelay) {
+            return "";
+        }
+        if (delaySeconds == null) {
+            return " §8(§f?§8)";
+        }
+        return String.format(Locale.US, " §8(%s%.2fs§8)",
+                SupplyPlacementEfficiencyFeature.getEfficiencyColor(delaySeconds), delaySeconds);
+    }
+
     private record SupplyPickupEntry(
             String playerName,
             String color,
             int supplyNumber,
-            double pickupAt
+            double pickupAt,
+            @Nullable Double placementDelay
     ) {
+        SupplyPickupEntry withPlacementDelay(double delaySeconds) {
+            return new SupplyPickupEntry(playerName, color, supplyNumber, pickupAt, delaySeconds);
+        }
+    }
+
+    private record PendingDelay(double delaySeconds, long receivedAt) {
     }
 }

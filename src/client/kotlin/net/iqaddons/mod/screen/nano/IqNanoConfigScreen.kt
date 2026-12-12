@@ -26,6 +26,7 @@ import net.iqaddons.mod.screen.model.ConfigEntryModel.EntryType
 import net.iqaddons.mod.utils.MessageUtil
 import net.iqaddons.mod.utils.data.DataKey
 import net.iqaddons.mod.model.profit.ProfitTrackerDisplayLine
+import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.CharacterEvent
@@ -39,6 +40,7 @@ import java.util.IdentityHashMap
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -61,6 +63,16 @@ open class IqNanoConfigScreen(
         this.initialCategoryId = initialCategoryId
         this.initialEntryLabel = initialEntryLabel
     }
+
+    /** Opens focused on the entry bound to [initialEntryField] (expands parent sections, scrolls, highlights). */
+    constructor(parent: Screen?, initialEntryField: Field?, vararg configClasses: Class<*>) : this(parent, *configClasses) {
+        this.initialEntryField = initialEntryField
+    }
+
+    private var initialEntryField: Field? = null
+    private var pendingFocusEntry: ConfigEntryModel? = null
+    private var highlightEntry: ConfigEntryModel? = null
+    private var highlightStartedAt = -1f
 
     private data class RowHit(val entry: ConfigEntryModel, val rect: Rect, val depth: Int)
     private data class VisibleEntry(val entry: ConfigEntryModel, val depth: Int, val expansion: Float = 1f)
@@ -92,6 +104,10 @@ open class IqNanoConfigScreen(
     private var maxScroll = 0f
     private var draggingSlider: ConfigEntryModel? = null
     private var editingNumber: ConfigEntryModel? = null
+        set(value) {
+            field = value
+            refreshTextInputFocus()
+        }
     private val editingNumberText = StringBuilder()
     private var openSelect: ConfigEntryModel? = null
     private var selectDropdownRect: Rect? = null
@@ -104,15 +120,37 @@ open class IqNanoConfigScreen(
     private var layoutScale = 1f
     private var draggingColorTarget: String? = null
     private var colorEditing: ConfigEntryModel? = null
+        set(value) {
+            // Closing or switching the picker drops any unfinished hex entry (and its text input focus).
+            if (value != field && colorHexEditing != null) cancelColorHexEdit()
+            field = value
+        }
+    // Manual hex entry in the color picker: click the hex box, type, Enter to apply.
+    private var colorHexEditing: ConfigEntryModel? = null
+        set(value) {
+            field = value
+            refreshTextInputFocus()
+        }
+    private val colorHexText = StringBuilder()
+    private var colorHexSelectAll = false
     private val colorHueMemory = HashMap<String, Float>()
     private var colorModalProgress = 0f
     private var hoverTooltip: Pair<Rect, String>? = null
     private var searchFocused = false
         set(value) {
-            if (field == value) return
             field = value
-            minecraft?.onTextInputFocusChange(this, value)
+            refreshTextInputFocus()
         }
+
+    /** Whether the window delivers typed characters (SDL text input); on while search, a number box or the color hex box is being edited. */
+    private var textInputFocused = false
+
+    private fun refreshTextInputFocus() {
+        val focused = searchFocused || editingNumber != null || colorHexEditing != null
+        if (focused == textInputFocused) return
+        textInputFocused = focused
+        minecraft?.onTextInputFocusChange(this, focused)
+    }
     private var panel = Rect.ZERO
     private var content = Rect.ZERO
     private var mouseXf = 0f
@@ -122,6 +160,18 @@ open class IqNanoConfigScreen(
     private var closeProgress = 0f
     private var closing = false
     private var closeTarget: Screen? = null
+    // Animations run on real elapsed time, so they look the same at 60 or 240 fps.
+    private var lastFrameNanos = 0L
+    private var frameDt = 1f / 60f
+    /** Per-frame factor for eased (exponential) motion: hover, scroll, indicator. */
+    private var smoothAmount = 1f
+    /** Per-frame step for timed (linear, eased on read) motion: toggles, expanding, fades. */
+    private var timedStep = 1f
+    /** What is drawn; [scroll] is where it is heading. */
+    private var scrollView = 0f
+    private var contentEnter = 1f
+    private var sidebarIndicatorY = Float.NaN
+    private val buttonHoverAnim = HashMap<String, Float>()
     private var searchFocusAnim = 0f
     private val categoryAnim = HashMap<String, Float>()
     private val rowHoverAnim = HashMap<String, Float>()
@@ -162,11 +212,62 @@ open class IqNanoConfigScreen(
             val index = categories.indexOfFirst { it.id().equals(id, ignoreCase = true) }
             if (index >= 0) {
                 selectedCategory = index
-                scroll = 0f
+                jumpScroll(0f)
                 query.clear()
             }
             initialCategoryId = null
         }
+        initialEntryField?.let { target ->
+            focusEntryForField(target)
+            initialEntryField = null
+        }
+    }
+
+    private fun focusEntryForField(target: Field) {
+        categories.forEachIndexed { index, category ->
+            val path = findEntryPath(category.entries(), target) ?: return@forEachIndexed
+            selectedCategory = index
+            query.clear()
+            jumpScroll(0f)
+            path.dropLast(1).forEach { section ->
+                if (!section.isExpanded) section.toggleExpanded()
+                sectionAnim[sectionKey(section)] = 1f
+            }
+            pendingFocusEntry = path.last()
+            highlightEntry = path.last()
+            highlightStartedAt = -1f
+            return
+        }
+        IqNanoVg.logger.warn("IQ Nano config: no entry found for ${target.declaringClass.simpleName}#${target.name}")
+    }
+
+    private fun findEntryPath(entries: List<ConfigEntryModel>, target: Field): List<ConfigEntryModel>? {
+        entries.forEach { e ->
+            if (matchesTargetField(e, target)) return listOf(e)
+            if (isExpandable(e)) {
+                findEntryPath(children(e).orEmpty(), target)?.let { return listOf(e) + it }
+            }
+        }
+        return null
+    }
+
+    // A @ConfigObject field has no entry of its own: it is the section whose children are declared in its type.
+    private fun matchesTargetField(e: ConfigEntryModel, target: Field): Boolean {
+        if (entryField(e) == target) return true
+        if (!isExpandable(e)) return false
+        return children(e).orEmpty().any { entryField(it)?.declaringClass == target.type }
+    }
+
+    private fun drawFocusHighlight(r: Renderer2D, rect: Rect) {
+        if (highlightStartedAt < 0f) return
+        val elapsed = time - highlightStartedAt
+        if (elapsed < 0f || elapsed > FOCUS_HIGHLIGHT_SECONDS) {
+            highlightEntry = null
+            return
+        }
+        val fade = 1f - (elapsed / FOCUS_HIGHLIGHT_SECONDS)
+        val pulse = ((kotlin.math.sin(elapsed * 7.5f) + 1f) * 0.5f)
+        r.strokeRect(rect.inset(-1.5f), iqAccentHot().withAlpha((0.45f + pulse * 0.45f) * fade), 1.4f, CornerRadius.uniform(6f))
     }
 
     override fun extractRenderState(ctx: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, delta: Float) {
@@ -225,19 +326,27 @@ open class IqNanoConfigScreen(
         renderer.withOpacity(1f - exit * 0.35f) {
             scrim(renderer, w, h)
         }
-        val scaleIn = 0.965f + 0.035f * openProgress
-        val closeScale = 1f - 0.025f * exit
-        renderer.withOpacity((openProgress * (1f - exit)).coerceIn(0f, 1f)) {
+        val open = easeOut(openProgress)
+        val exitEased = easeInOut(exit)
+        val scaleIn = 0.975f + 0.025f * open
+        val closeScale = 1f - 0.02f * exitEased
+        renderer.withOpacity((open * (1f - exitEased)).coerceIn(0f, 1f)) {
             renderer.withTransform(
                 dx = panel.centerX * (1f - scaleIn * closeScale),
-                dy = panel.centerY * (1f - scaleIn * closeScale) + (1f - openProgress) * 12f - exit * 5f,
+                dy = panel.centerY * (1f - scaleIn * closeScale) + (1f - open) * 8f - exitEased * 4f,
                 sx = scaleIn * closeScale,
                 sy = scaleIn * closeScale,
             ) {
                 panelChrome(renderer, panel, sidebarW)
                 drawSidebar(renderer, sidebar)
                 drawHeader(renderer, header)
-                drawRows(renderer, content)
+                // Category switch: the new list fades in and settles a few pixels up.
+                val enter = easeOut(contentEnter)
+                renderer.withOpacity(enter) {
+                    renderer.withTransform(dy = (1f - enter) * 7f) {
+                        drawRows(renderer, content)
+                    }
+                }
                 drawPanelBorder(renderer, panel)
                 drawOpenSelect(renderer)
                 drawContextMenu(renderer)
@@ -281,62 +390,65 @@ open class IqNanoConfigScreen(
 
     private fun drawPanelBackground(r: Renderer2D, rect: Rect, radius: CornerRadius) {
         val path = IqNanoGlobalConfigScreen.brandBackgroundPath() ?: return
-        val tex = IqNanoVg.textures.textureFor(path) ?: return
+        if (path.isBlank()) return
         r.withClip(rect) {
             r.withOpacity(0.18f) {
-                r.backend.drawImage(tex, rect, null, radius)
+                r.imageResource(path, rect, null, radius)
             }
             r.fillRect(rect, iqPanelEnd().withAlpha(0.22f), radius)
         }
     }
 
     private fun drawSidebar(r: Renderer2D, rect: Rect) {
-        val tex = IqNanoVg.textures.textureFor(IqNanoGlobalConfigScreen.brandIconPath())
-        val headerCenterY = rect.y + 24f
-        val logo = Rect(rect.x + 16f, headerCenterY - 13f, 26f, 26f)
-        if (tex != null) r.backend.drawImage(tex, logo, null, CornerRadius.uniform(7f))
-        val logoPulse = if (IqNanoGlobalConfigScreen.isSharedAnimationsEnabled()) pulse(0.10f, 1.0f) else 0f
-        r.strokeRect(logo.inset(-2.0f), brandDetailAccent().withAlpha(0.22f + logoPulse), 1.45f, CornerRadius.uniform(8.7f))
-        r.strokeRect(logo.inset(-0.8f), Color.fromHex("#FFFFFF").withAlpha(0.10f), 0.75f, CornerRadius.uniform(7.6f))
+        val iconPath = IqNanoGlobalConfigScreen.brandIconPath()
+        // Brand: logo, then "IQ" and a lighter "Config" on one line.
+        val headerCenterY = rect.y + 23f
+        val logo = Rect(rect.x + 15f, headerCenterY - 11f, 22f, 22f)
+        r.imageResource(iconPath, logo, null, CornerRadius.uniform(6f))
         if (logo.inset(-2f).contains(mouseXf, mouseYf)) hoverTooltip = logo to IqNanoGlobalConfigScreen.brandTooltip()
         val brandX = logo.right + 8f
-        drawBrandTitle(r, IqNanoGlobalConfigScreen.brandName(), brandX, headerCenterY - 12.8f, 15.6f)
-        r.text("CONFIG", brandX + 0.4f, headerCenterY + 3.7f, 8.4f, brandSubtitleColor(), fontSemi())
-
-        val iconSize = 15f
-        val iconGap = 4f
-        val iconY = headerCenterY - iconSize / 2f
-        val groupW = iconSize * 3f + iconGap * 2f
-        val groupX = rect.right - 7f - groupW
-        socialTextureButton(r, Rect(groupX, iconY, iconSize, iconSize), "discord", "/assets/iq/textures/social/discord.png", "Discord: support, suggestions and development updates") { openUrl("https://discord.com/invite/25aaMJMGMc") }
-        socialTextureButton(r, Rect(groupX + iconSize + iconGap, iconY, iconSize, iconSize), "modrinth", "/assets/iq/textures/social/modrinth.png", "Modrinth: download the latest ${IqNanoGlobalConfigScreen.brandName()} versions") { openUrl("https://modrinth.com/mod/iq-addons") }
-        socialTextureButton(r, Rect(groupX + (iconSize + iconGap) * 2f, iconY, iconSize, iconSize), "patreon", "/assets/iq/textures/social/patreon.png", "Patreon: support ${IqNanoGlobalConfigScreen.brandName()} and get the exclusive version") { openUrl("https://patreon.com/IQAddons") }
+        val brand = IqNanoGlobalConfigScreen.brandName()
+        val brandSize = 13.5f
+        r.text(brand, brandX, headerCenterY - brandSize * 0.47f, brandSize, iqText(), fontBold())
+        val subSize = 10.5f
+        r.text("Config", brandX + r.textWidth(brand, brandSize, fontBold()) + 4f, headerCenterY - brandSize * 0.47f + (brandSize - subSize) * 0.78f, subSize, iqMuted(), fontMedium())
 
         val listTop = rect.y + 54f
-        val listBottom = (rect.bottom - 76f).coerceAtLeast(listTop + 24f).coerceAtMost(rect.bottom - 24f)
+        val listBottom = (rect.bottom - 70f).coerceAtLeast(listTop + 24f).coerceAtMost(rect.bottom - 24f)
         val list = Rect(rect.x + 1f, listTop, rect.width - 2f, listBottom - listTop)
-        var y = list.y - sidebarScroll
+        val rowStep = 21.5f
+        val dividerStep = 7.5f
+        // Where each category row sits in the list; the active marker slides between these.
+        val rowOffsets = FloatArray(categories.size)
+        var offset = 0f
+        categories.indices.forEach { index ->
+            rowOffsets[index] = offset
+            offset += rowStep
+            if (shouldDrawCategoryDivider(index)) offset += dividerStep
+        }
+        val targetIndicator = rowOffsets.getOrElse(selectedCategory) { 0f }
+        sidebarIndicatorY = if (sidebarIndicatorY.isNaN()) targetIndicator else approach(sidebarIndicatorY, targetIndicator, smoothAmount)
+        if (kotlin.math.abs(sidebarIndicatorY - targetIndicator) < 0.05f) sidebarIndicatorY = targetIndicator
         r.withClip(list) {
-        categories.forEachIndexed { index, category ->
-            val row = Rect(rect.x + 11f, y, rect.width - 22f, 19f)
-            if (row.bottom >= list.y && row.y <= list.bottom) sidebarHits += SidebarHit(index, row)
-            val active = index == selectedCategory
-            val hover = row.contains(mouseXf, mouseYf) && !isColorModalOpen()
-            val anim = categoryAnim[category.id()] ?: if (active) 1f else 0f
-            if (anim > 0.01f || hover) {
-                val c = iqAccent().withAlpha(0.12f + 0.28f * anim + if (hover) 0.04f else 0f)
-                r.fillRect(row, c, CornerRadius.uniform(4f))
-                r.fillRect(Rect(row.x, row.y, 3.5f + 2f * anim, row.height), iqAccent().withAlpha(0.35f + 0.50f * anim), CornerRadius.uniform(2f))
-                r.strokeRect(row, iqAccent().withAlpha(0.12f + 0.30f * anim), 1f, CornerRadius.uniform(4f))
+            if (categories.isNotEmpty()) {
+                val marker = Rect(rect.x + 11f, list.y - sidebarScroll + sidebarIndicatorY, rect.width - 22f, 19f)
+                r.fillRect(marker, iqAccent().withAlpha(0.20f), CornerRadius.uniform(5f))
             }
-            r.text(displayLabel(category.name()), row.x + 10f + 2f * anim, row.y + 6.0f, 9.2f, if (anim > 0.5f) iqText() else iqMuted(), fontSemi())
-            y += 21.5f
-            if (shouldDrawCategoryDivider(index)) {
-                r.fillRect(Rect(row.x + 1f, y + 1.5f, row.width - 2f, 1f), Color.of(1f, 1f, 1f, 0.14f))
-                y += 7.5f
+            categories.forEachIndexed { index, category ->
+                val row = Rect(rect.x + 11f, list.y - sidebarScroll + rowOffsets[index], rect.width - 22f, 19f)
+                if (row.bottom >= list.y && row.y <= list.bottom) sidebarHits += SidebarHit(index, row)
+                val active = index == selectedCategory
+                val hover = row.contains(mouseXf, mouseYf) && !isColorModalOpen()
+                val anim = easeInOut(categoryAnim[category.id()] ?: if (active) 1f else 0f)
+                if (hover && !active) r.fillRect(row, Color.of(1f, 1f, 1f, 0.04f), CornerRadius.uniform(5f))
+                val color = iqMuted().lerp(iqText(), max(anim, if (hover) 0.55f else 0f))
+                r.text(displayLabel(category.name()), row.x + 10f, row.y + 6.0f, 9.2f, color, fontSemi())
+                if (shouldDrawCategoryDivider(index)) {
+                    r.fillRect(Rect(row.x + 1f, row.bottom + 2.5f + 1.5f, row.width - 2f, 1f), Color.of(1f, 1f, 1f, 0.08f))
+                }
             }
         }
-        }
+        val y = list.y - sidebarScroll + offset
         maxSidebarScroll = (y + sidebarScroll - list.bottom + 2f).coerceAtLeast(0f)
         sidebarScroll = sidebarScroll.coerceIn(0f, maxSidebarScroll)
         if (layoutScale < 0.999f && maxSidebarScroll > 0f) {
@@ -346,44 +458,70 @@ open class IqNanoConfigScreen(
             r.fillRect(track, Color.of(1f, 1f, 1f, 0.06f), CornerRadius.uniform(2f))
             r.fillRect(Rect(track.x, thumbY, track.width, thumbH), iqAccent().withAlpha(0.92f), CornerRadius.uniform(2f))
         }
-        val edit = Rect(rect.x + 18f, rect.bottom - 48f, rect.width - 36f, 22f)
+        val edit = Rect(rect.x + 11f, rect.bottom - 52f, rect.width - 22f, 22f)
         hudEditorButton(r, edit) { net.iqaddons.mod.hud.HudManager.get().openEditor(this) }
-        r.text("MODRINTH VERSION v${modVersion()}", rect.centerX, rect.bottom - 14f, 8.5f, Color.of(1f, 1f, 1f, 0.14f), fontRegular(), TextAlign.CENTER)
+        r.text("Modrinth v${modVersion()}", rect.centerX, rect.bottom - 19f, 7.6f, iqMuted().withAlpha(0.42f), fontMedium(), TextAlign.CENTER)
     }
 
     private fun drawHeader(r: Renderer2D, rect: Rect) {
-        val searchW = min(168f, rect.width * 0.36f)
-        val search = Rect(rect.x + (rect.width - searchW) / 2f - 4f, rect.y + 14f, searchW, 18f)
-        val searchHover = search.contains(mouseXf, mouseYf) || searchFocused
-        r.fillRect(search, iqModalSurface().withAlpha(0.72f + 0.20f * searchFocusAnim + if (searchHover) 0.04f else 0f), CornerRadius.uniform(4f))
-        r.strokeRect(search, iqBorder().withAlpha(0.22f + 0.50f * searchFocusAnim + if (searchHover) 0.08f else 0f), 1f + 0.4f * searchFocusAnim, CornerRadius.uniform(4f))
-        if (searchFocusAnim > 0.02f) r.strokeRect(search.inset(-2f - pulse(1.5f, 1.5f)), iqAccent().withAlpha(0.08f * searchFocusAnim), 1f, CornerRadius.uniform(6f))
-        r.icon("search", Rect(search.x + 8f, search.y + 5.2f, 7.2f, 7.2f), iqMuted().lerp(iqAccent(), searchFocusAnim))
+        // Right side: links, a thin divider, then settings and close. All the same borderless size.
+        val buttonSize = 20f
+        val buttonGap = 2f
+        val buttonY = rect.y + (45f - buttonSize) / 2f
+        var bx = rect.right - 10f - buttonSize
+        ghostIconButton(r, Rect(bx, buttonY, buttonSize, buttonSize), "close", "close", "Close") { onClose() }
+        bx -= buttonSize + buttonGap
+        ghostTextureButton(r, Rect(bx, buttonY, buttonSize, buttonSize), "settings", "/assets/iq/textures/social/settings.png", "Config Hub") {
+            saveUiSession()
+            minecraft?.gui?.setScreen(IqNanoGlobalConfigScreen(this, *effectiveConfigClasses()))
+        }
+        bx -= 8f
+        r.fillRect(Rect(bx + 3.5f, buttonY + 4f, 1f, buttonSize - 8f), Color.of(1f, 1f, 1f, 0.10f))
+        bx -= buttonSize
+        ghostIconButton(r, Rect(bx, buttonY, buttonSize, buttonSize), "kuudra-net", "globe", "kuudra.net: leaderboards and runs") { openUrl("https://kuudra.net") }
+        bx -= buttonSize + buttonGap
+        ghostTextureButton(r, Rect(bx, buttonY, buttonSize, buttonSize), "patreon", "/assets/iq/textures/social/patreon.png", "Patreon: support ${IqNanoGlobalConfigScreen.brandName()} and get the Supporter version") { openUrl("https://patreon.com/IQAddons") }
+        bx -= buttonSize + buttonGap
+        ghostTextureButton(r, Rect(bx, buttonY, buttonSize, buttonSize), "modrinth", "/assets/iq/textures/social/modrinth.png", "Modrinth: download the latest ${IqNanoGlobalConfigScreen.brandName()} versions") { openUrl("https://modrinth.com/mod/iq-addons") }
+        bx -= buttonSize + buttonGap
+        ghostTextureButton(r, Rect(bx, buttonY, buttonSize, buttonSize), "discord", "/assets/iq/textures/social/discord.png", "Discord: support, suggestions and updates") { openUrl("https://discord.com/invite/25aaMJMGMc") }
+
+        // Search, lined up with the cards below it.
+        val searchX = rect.x + 14f
+        val searchW = min(190f, (bx - 12f - searchX).coerceAtLeast(90f))
+        val search = Rect(searchX, rect.y + 12.5f, searchW, 20f)
+        val searchHover = buttonHover("search", search)
+        val focus = easeInOut(searchFocusAnim)
+        val radius = CornerRadius.uniform(6f)
+        // Quiet filled field: no colored ring, it only gets a little lighter while hovered or typing.
+        r.fillRect(search, Color.of(0f, 0f, 0f, 0.18f), radius)
+        r.fillRect(search, Color.of(1f, 1f, 1f, 0.035f + 0.015f * searchHover + 0.025f * focus), radius)
+        r.strokeRect(search, Color.of(1f, 1f, 1f, 0.05f + 0.03f * searchHover + 0.07f * focus), 1f, radius)
+        r.icon("search", Rect(search.x + 8f, search.centerY - 3.8f, 7.6f, 7.6f), iqMuted().withAlpha(0.8f).lerp(iqText(), focus))
         val q = query.toString()
-        val placeholderAlpha = if (searchFocused && q.isBlank()) 0.42f + 0.34f * ((sin(time * 5.2f) + 1f) * 0.5f) else 1f
-        val clearVisible = searchFocused
-        val clearButton = Rect(search.right - 17f, search.y + 3f, 12f, 12f)
+        val clearVisible = q.isNotEmpty()
+        val clearButton = Rect(search.right - 17f, search.centerY - 6f, 12f, 12f)
         val textMax = if (clearVisible) search.width - 43f else search.width - 29f
-        r.text(fitText(r, if (q.isBlank()) "Search..." else q, textMax, 9.2f, 7.0f, fontMedium()), search.x + 21f, search.y + 4.4f, 9.2f, (if (q.isBlank()) iqDisabled() else iqText()).withAlpha(placeholderAlpha), fontMedium())
+        val textSize = 9f
+        val shown = fitText(r, if (q.isBlank()) "Search" else q, textMax, textSize, 7.0f, fontMedium())
+        val textY = search.centerY - textSize * 0.47f
+        r.text(shown, search.x + 21f, textY, textSize, if (q.isBlank()) iqMuted().withAlpha(0.70f) else iqText(), fontMedium())
+        if (searchFocused && ((time * 2.0f).toInt() % 2 == 0)) {
+            val caretX = search.x + 21f + if (q.isBlank()) 0f else r.textWidth(shown, textSize, fontMedium()) + 1f
+            r.fillRect(Rect(caretX, search.centerY - 4.5f, 1f, 9f), iqText().withAlpha(0.85f))
+        }
         actions += ActionHit("search", search) { searchFocused = true }
         if (clearVisible) {
-            val clearHover = clearButton.contains(mouseXf, mouseYf)
-            r.fillRect(clearButton.inset(-1f), iqButtonSurface().withAlpha(if (clearHover) 0.72f else 0.36f), CornerRadius.uniform(4f))
-            r.strokeRect(clearButton.inset(-1f), iqAccent().withAlpha(if (clearHover) 0.48f else 0.18f), 1f, CornerRadius.uniform(4f))
-            r.icon("trash", clearButton.inset(2.4f), iqMuted().lerp(iqText(), if (clearHover) 1f else 0f))
+            val clearHover = clearButton.inset(-3f).contains(mouseXf, mouseYf)
+            r.icon("close", clearButton.inset(2f), iqMuted().lerp(iqText(), if (clearHover) 1f else 0f))
             actions += ActionHit("search-clear", clearButton.inset(-3f)) {
                 query.clear()
-                scroll = 0f
+                jumpScroll(0f)
+                contentEnter = 0f
                 openSelect = null
                 searchFocused = true
             }
         }
-
-        socialTextureButton(r, Rect(rect.right - 52f, rect.y + 14f, 18f, 18f), "settings", "/assets/iq/textures/social/settings.png", "Open Config Hub") {
-            saveUiSession()
-            minecraft?.gui?.setScreen(IqNanoGlobalConfigScreen(this, *effectiveConfigClasses()))
-        }
-        iconButton(r, Rect(rect.right - 29f, rect.y + 14f, 18f, 18f), "close", "Close ${IqNanoGlobalConfigScreen.brandName()} Config") { onClose() }
     }
 
     private fun drawRows(r: Renderer2D, rect: Rect) {
@@ -394,7 +532,7 @@ open class IqNanoConfigScreen(
             visibleGlobalEntries()
         }
         val rowGap = 5.5f
-        var y = rect.y - scroll
+        var y = rect.y - scrollView
         var pendingTargetOffset: Float? = null
         val clip = Rect(rect.x, rect.y, rect.width, rect.height)
         r.withClip(clip) {
@@ -404,34 +542,58 @@ open class IqNanoConfigScreen(
                 val child = depth > 0
                 val indent = (depth * 18f).coerceAtMost(42f)
                 val baseH = when (entryType(entry)) {
-                    EntryType.SEPARATOR -> 16f
+                    EntryType.SEPARATOR -> 22f
                     EntryType.SECTION_HEADER -> 23f
                     else -> entryHeight(r, entry, rect.width - 26f - indent, child)
                 }
-                val h = (baseH * pair.expansion).coerceAtLeast(if (pair.expansion > 0.02f) 2f else 0f)
-                if (h > 0f && pair.expansion > 0.03f && y + h >= rect.y && y <= rect.bottom) {
-                    drawEntry(r, entry, Rect(rect.x + indent, y, rect.width - 18f - indent, h), depth, pair.expansion)
+                val expansion = pair.expansion.coerceIn(0f, 1f)
+                val h = baseH * expansion
+                if (h > 0.5f && y + h >= rect.y && y <= rect.bottom) {
+                    // Rows keep their full size while opening; the space they take grows and reveals them top-down.
+                    val rowRect = Rect(rect.x + indent, y, rect.width - 18f - indent, baseH)
+                    if (expansion < 0.999f) {
+                        r.withClip(Rect(rect.x, y, rect.width, h)) {
+                            drawEntry(r, entry, rowRect, depth, expansion)
+                        }
+                    } else {
+                        drawEntry(r, entry, rowRect, depth, 1f)
+                        if (entry === highlightEntry) drawFocusHighlight(r, rowRect)
+                    }
                 }
                 val target = initialEntryLabel
                 if (target != null && pendingTargetOffset == null && displayLabel(entryLabel(entry)).equals(target, ignoreCase = true)) {
-                    pendingTargetOffset = y + scroll - rect.y
+                    pendingTargetOffset = y + scrollView - rect.y
                 }
-                y += h + rowGap * if (pair.expansion > 0.02f) 1f else 0f
+                if (pendingTargetOffset == null && entry === pendingFocusEntry) {
+                    pendingTargetOffset = y + scrollView - rect.y
+                }
+                y += h + rowGap * expansion
             }
         }
-        maxScroll = (y + scroll + 4f - rect.y - rect.height).coerceAtLeast(0f)
+        maxScroll = (y + scrollView + 4f - rect.y - rect.height).coerceAtLeast(0f)
         pendingTargetOffset?.let { offset ->
-            scroll = (offset - 8f).coerceIn(0f, maxScroll)
+            jumpScroll((offset - 8f).coerceIn(0f, maxScroll))
             initialEntryLabel = null
+            if (pendingFocusEntry != null) {
+                pendingFocusEntry = null
+                highlightStartedAt = time
+            }
+        }
+        if (pendingTargetOffset == null && pendingFocusEntry != null) {
+            // Target is hidden by its visibility condition: drop the focus request instead of jumping later.
+            pendingFocusEntry = null
+            highlightEntry = null
         }
         scroll = scroll.coerceIn(0f, maxScroll)
+        scrollView = scrollView.coerceIn(0f, maxScroll)
         if (maxScroll > 0f) {
-            val track = Rect(rect.right - 5f, rect.y, 3f, rect.height)
-            val thumbH = max(34f, rect.height * (rect.height / (rect.height + maxScroll)))
-            val thumbY = rect.y + (rect.height - thumbH) * (scroll / maxScroll)
-            r.fillRect(track, Color.of(1f, 1f, 1f, 0.06f), CornerRadius.uniform(2f))
+            val track = Rect(rect.right - 4f, rect.y + 2f, 2.5f, rect.height - 4f)
+            val thumbH = max(30f, track.height * (track.height / (track.height + maxScroll)))
+            val thumbY = track.y + (track.height - thumbH) * (scrollView / maxScroll)
             val thumb = Rect(track.x, thumbY, track.width, thumbH)
-            r.fillRect(thumb, iqAccent(), CornerRadius.uniform(2f))
+            val barHover = track.inset(-5f).contains(mouseXf, mouseYf) || draggingScrollbar
+            r.fillRect(track, Color.of(1f, 1f, 1f, 0.04f), CornerRadius.uniform(1.25f))
+            r.fillRect(thumb, iqAccent().withAlpha(if (barHover) 0.95f else 0.62f), CornerRadius.uniform(1.25f))
             scrollbarHit = ScrollbarHit(track.inset(-5f), thumb.inset(-5f))
         }
     }
@@ -442,28 +604,28 @@ open class IqNanoConfigScreen(
             return
         }
         if (entryType(e) == EntryType.SEPARATOR) {
+            // Small spaced uppercase section label, aligned with the row titles; the space above it does the separating.
             separatorLabel(e)?.takeIf { it.isNotBlank() }?.let {
                 val label = displayLabel(it).uppercase()
-                val labelSize = 6.9f
-                val w = r.textWidth(label, labelSize, fontBold()) + 15f
-                val lineY = rect.centerY
-                val pill = Rect(rect.x + (rect.width - w) / 2f, rect.y + 2.5f, w, 10.5f)
-                val sideW = ((rect.width - w) / 2f - 7f).coerceAtLeast(0f)
-                val left = Rect(rect.x, lineY, sideW, 1f)
-                val right = Rect(pill.right + 7f, lineY, sideW, 1f)
-                if (sideW > 1f) {
-                    r.backend.fillRect(left, Paint.LinearGradient(Point(left.x, left.y), Point(left.right, left.y), Color.of(1f, 1f, 1f, 0.02f), iqAccent().withAlpha(0.18f)), CornerRadius.ZERO)
-                    r.backend.fillRect(right, Paint.LinearGradient(Point(right.x, right.y), Point(right.right, right.y), iqAccent().withAlpha(0.18f), Color.of(1f, 1f, 1f, 0.02f)), CornerRadius.ZERO)
+                val labelSize = 7.0f
+                val letterSpacing = 0.75f
+                var x = rect.x + if (depth > 0) 13f else 16f
+                val y = rect.bottom - labelSize - 3.5f
+                val color = iqMuted().withAlpha(0.78f)
+                r.withOpacity(visible.coerceIn(0f, 1f)) {
+                    label.forEach { ch ->
+                        val glyph = ch.toString()
+                        r.text(glyph, x, y, labelSize, color, fontSemi())
+                        x += r.textWidth(glyph, labelSize, fontSemi()) + letterSpacing
+                    }
                 }
-                r.fillRect(pill, iqButtonSurface().withAlpha(0.76f), CornerRadius.uniform(3f))
-                r.strokeRect(pill, iqAccent().withAlpha(0.24f), 1f, CornerRadius.uniform(3f))
-                r.text(label, pill.centerX, pill.y + 2.2f, labelSize, iqDisabled(), fontBold(), TextAlign.CENTER)
             }
             return
         }
 
         val hover = rect.contains(mouseXf, mouseYf) && !isMouseOverSelectDropdown() && !isColorModalOpen()
-        rows += RowHit(e, rect, depth)
+        // A row still opening or closing is not clickable: its full rect overlaps the rows below it.
+        if (visible >= 0.999f) rows += RowHit(e, rect, depth)
         val hoverAnim = rowHoverAnim[entryKey(e)] ?: if (hover) 1f else 0f
         val type = entryType(e)
         val child = depth > 0
@@ -476,24 +638,8 @@ open class IqNanoConfigScreen(
         val radius = if (type == EntryType.SECTION_HEADER) 4f else 5f
         r.withOpacity(visible.coerceIn(0f, 1f)) {
         r.fillRect(rect, bg, CornerRadius.uniform(radius))
-        if (hoverAnim > 0.01f) {
-            val glow = hoverAnim * hoverAnim
-            val sweep = Rect(rect.x, rect.y, min(rect.width, 210f), rect.height)
-            r.backend.fillRect(
-                sweep,
-                Paint.LinearGradient(
-                    Point(sweep.x, sweep.centerY),
-                    Point(sweep.right, sweep.centerY),
-                    iqAccent().withAlpha(0.16f * glow),
-                    iqAccent().withAlpha(0.0f),
-                ),
-                CornerRadius.uniform(radius),
-            )
-            r.fillRect(Rect(rect.x, rect.y + 5f, 2.2f + 1.2f * glow, rect.height - 10f), iqAccent().withAlpha(0.36f + 0.42f * glow), CornerRadius.uniform(2f))
-        }
-        r.strokeRect(rect, iqBorder().withAlpha(0.13f + 0.22f * hoverAnim), 1f, CornerRadius.uniform(radius))
-        if (hoverAnim > 0.01f) r.strokeRect(rect.inset(-0.8f), iqAccentGlow().withAlpha(0.055f * hoverAnim), 0.8f, CornerRadius.uniform(radius + 1f))
-        if (type == EntryType.SECTION_HEADER) r.fillRect(Rect(rect.x, rect.y + 4f, 3f, rect.height - 8f), iqAccent().withAlpha(0.72f + 0.10f * hoverAnim), CornerRadius.uniform(2f))
+        if (hoverAnim > 0.01f) r.fillRect(rect, Color.of(1f, 1f, 1f, 0.028f * hoverAnim), CornerRadius.uniform(radius))
+        r.strokeRect(rect, iqBorder().withAlpha(0.11f + 0.14f * hoverAnim), 1f, CornerRadius.uniform(radius))
 
         val titleX = rect.x + if (child) 13f else 16f
         val textMaxWidth = textColumnWidth(e, rect)
@@ -523,6 +669,11 @@ open class IqNanoConfigScreen(
             EntryType.BOOLEAN -> {
                 if (isBuildProgressStyle(e)) {
                     drawBuildProgressStyleSelector(r, e, centeredActionRect(rect, 101f, 16f))
+                } else if (isExpandable(e)) {
+                    // Feature card: the toggle sits where every other toggle does; the arrow to its right
+                    // only shows while the feature is on, since its options only open then.
+                    drawToggle(r, e, centeredActionRect(rect, 28f, 13.5f))
+                    drawExpandArrow(r, e, rect, easeInOut(toggleAnim[entryKey(e)] ?: if (isFeatureOn(e)) 1f else 0f), hoverAnim)
                 } else {
                     drawToggle(r, e, centeredActionRect(rect, 28f, 13.5f))
                 }
@@ -531,7 +682,7 @@ open class IqNanoConfigScreen(
                 val (valueBox, bar) = sliderRects(rect, e)
                 drawSlider(r, e, valueBox, bar)
                 numberInputHits += NumberInputHit(e, valueBox)
-                sliderHits += SliderHit(e, bar.inset(-5f))
+                if (!numberOnly(e)) sliderHits += SliderHit(e, bar.inset(-5f))
             }
             EntryType.SELECT -> {
                 val selectText = selectValueLabel(e, fieldValue(entryField(e)))
@@ -540,14 +691,7 @@ open class IqNanoConfigScreen(
             }
             EntryType.BUTTON -> drawSmallButton(r, centeredActionRect(rect, 45f, 14.5f), buttonText(e) ?: "Open")
             EntryType.COLOR -> drawColorSwatch(r, e, centeredActionRect(rect, 36f, 15f))
-            EntryType.SECTION_HEADER -> {
-                drawConfigBadge(r, centeredActionRect(rect, 53f, 13.5f, centerOffset = -16f), "${configChildCount(e)} configs")
-                val progress = sectionAnim[sectionKey(e)] ?: if (e.isExpanded) 1f else 0f
-                r.withTransform(rect.right - 21.5f, rect.centerY, 1f, 1f) {
-                    r.backend.rotate(progress * (PI.toFloat() / 2f))
-                    r.icon("chevron-right", Rect(-6f, -6f, 12f, 12f), iqText())
-                }
-            }
+            EntryType.SECTION_HEADER -> drawExpandArrow(r, e, rect, 1f, hoverAnim)
             EntryType.UNSUPPORTED -> r.text("Unsupported", rect.right - 84f, rect.centerY - 4f, 9f, iqDisabled(), fontRegular())
             else -> {}
         }
@@ -557,15 +701,32 @@ open class IqNanoConfigScreen(
     private fun isMouseInContent(): Boolean =
         content.contains(mouseXf, mouseYf)
 
+    /** The arrow at the right end of a card or section; it turns down as the options open. */
+    private fun drawExpandArrow(r: Renderer2D, e: ConfigEntryModel, rect: Rect, alpha: Float, hover: Float) {
+        if (alpha <= 0.01f) return
+        // While searching, matching options are listed under their card, so the arrow points down.
+        val progress = if (query.isNotBlank()) 1f else easeInOut(sectionAnim[sectionKey(e)] ?: if (isOpen(e)) 1f else 0f)
+        r.withOpacity(alpha) {
+            r.withTransform(rect.right - EXPAND_ARROW_INSET, rect.centerY, 1f, 1f) {
+                r.backend.rotate(progress * (PI.toFloat() / 2f))
+                r.icon("chevron-right", Rect(-5f, -5f, 10f, 10f), iqMuted().lerp(iqText(), max(hover, progress)))
+            }
+        }
+    }
+
     private fun drawToggle(r: Renderer2D, e: ConfigEntryModel, rect: Rect) {
         val on = fieldValue(entryField(e)) as? Boolean == true
-        val t = toggleAnim[entryKey(e)] ?: if (on) 1f else 0f
-        r.fillRect(rect, iqToggleOff().lerp(iqAccent(), t), CornerRadius.uniform(rect.height / 2f))
-        r.strokeRect(rect, iqBorder().withAlpha(0.55f), 1f, CornerRadius.uniform(rect.height / 2f))
-        val knobSize = rect.height - 3f
-        val knobInset = 1.5f
-        val knobX = rect.x + knobInset + (rect.width - knobSize - knobInset * 2f) * t
-        val knob = Rect(knobX, rect.y + knobInset, knobSize, knobSize)
+        val t = easeInOut(toggleAnim[entryKey(e)] ?: if (on) 1f else 0f)
+        val radius = CornerRadius.uniform(rect.height / 2f)
+        r.fillRect(rect, iqToggleOff().lerp(iqAccent(), t), radius)
+        r.strokeRect(rect, iqBorder().withAlpha(0.40f * (1f - t)), 1f, radius)
+        val knobSize = rect.height - 4f
+        val knobInset = 2f
+        // The knob stretches a little mid-travel, then settles.
+        val stretch = sin(t * PI.toFloat()) * 3f
+        val travel = rect.width - knobSize - knobInset * 2f
+        val knobX = rect.x + knobInset + travel * t - stretch * t
+        val knob = Rect(knobX, rect.y + knobInset, knobSize + stretch, knobSize)
         r.fillRect(knob, iqKnob(), CornerRadius.uniform(knobSize / 2f))
     }
 
@@ -584,14 +745,13 @@ open class IqNanoConfigScreen(
     private fun drawProfitDisplayOptions(r: Renderer2D, e: ConfigEntryModel, rect: Rect, visible: Float) {
         rows += RowHit(e, Rect(rect.x, rect.y, rect.width, 25f), 1)
         val hover = Rect(rect.x, rect.y, rect.width, 25f).contains(mouseXf, mouseYf)
-        val progress = approach(sectionAnim["profit-display-options"] ?: if (profitDisplayExpanded) 1f else 0f, if (profitDisplayExpanded) 1f else 0f, 0.22f)
+        val progress = approach(sectionAnim["profit-display-options"] ?: if (profitDisplayExpanded) 1f else 0f, if (profitDisplayExpanded) 1f else 0f, smoothAmount)
         sectionAnim["profit-display-options"] = progress
 
         r.withOpacity(visible.coerceIn(0f, 1f)) {
             val header = Rect(rect.x, rect.y, rect.width, 25f)
             r.fillRect(header, iqButtonSurface().withAlpha(if (hover) 0.74f else 0.58f), CornerRadius.uniform(4f))
             r.strokeRect(header, iqAccent().withAlpha(if (hover) 0.34f else 0.20f), 1f, CornerRadius.uniform(4f))
-            r.fillRect(Rect(header.x, header.y + 4f, 3f, header.height - 8f), iqAccent().withAlpha(0.82f), CornerRadius.uniform(2f))
             r.text("Display Options", header.x + 16f, header.y + 7.2f, 8.8f, iqText(), fontSemi())
             if (hover) {
                 hoverTooltip = header to "Choose Profit Tracker lines, drag between Active and Inactive, and reorder the widget display."
@@ -684,6 +844,7 @@ open class IqNanoConfigScreen(
         r.fillRect(valueRect, (if (editing) iqSurface().lerp(iqAccent(), 0.08f) else iqButtonSurface()).withAlpha(if (valueHover || editing) 0.92f else 0.76f), CornerRadius.uniform(4f))
         r.strokeRect(valueRect, iqAccent().withAlpha(if (editing) 0.58f else if (valueHover) 0.38f else 0.18f), 1f, CornerRadius.uniform(4f))
         r.text(fitText(r, valueText, valueRect.width - 7f, 6.9f, 5.8f, fontSemi()), valueRect.centerX, valueRect.y + 4.2f, 6.9f, iqText(), fontSemi(), TextAlign.CENTER)
+        if (numberOnly(e)) return
 
         r.fillRect(rect, sliderTrack(), CornerRadius.uniform(5f))
         r.fillRect(Rect(rect.x, rect.y, rect.width * t, rect.height), iqAccent(), CornerRadius.uniform(5f))
@@ -783,7 +944,11 @@ open class IqNanoConfigScreen(
             return
         }
 
-        val label = if (entryType(entry) == EntryType.SECTION_HEADER) "Restore section" else "Restore default"
+        val label = when {
+            entryType(entry) == EntryType.SECTION_HEADER -> "Restore section"
+            isExpandable(entry) -> "Restore feature"
+            else -> "Restore default"
+        }
         val menuW = max(98f, r.textWidth(label, 7.8f, fontSemi()) + 30f)
         val menuH = 20f
         val anchor = contextMenuRect ?: Rect(mouseXf, mouseYf, 1f, 1f)
@@ -805,28 +970,31 @@ open class IqNanoConfigScreen(
     }
 
     private fun drawTooltip(r: Renderer2D, source: Rect, text: String) {
-        val lines = wrapText(r, text, 210f, 7.8f, fontRegular()).take(3)
+        val lines = wrapDescription(r, text, 210f, 7.8f, fontRegular(), Int.MAX_VALUE)
         if (lines.isEmpty()) return
-        val w = (lines.maxOf { r.textWidth(it, 7.8f, fontRegular()) } + 18f).coerceIn(80f, 230f)
-        val h = 13f + lines.size * 9f
+        // Sized to the text: a one-word tooltip gets a small box.
+        val w = (lines.maxOf { r.textWidth(it, 7.8f, fontRegular()) } + 14f).coerceAtMost(230f)
+        val h = 9f + lines.size * 9f
         val x = (mouseXf + 12f).coerceAtMost(width.toFloat() - w - 8f)
         val y = if (mouseYf + h + 12f < height) mouseYf + 10f else mouseYf - h - 10f
         val rect = Rect(x, y.coerceAtLeast(8f), w, h)
-        r.backend.boxShadow(rect, CornerRadius.uniform(5f), 14f, -3f, Color.of(0f, 0f, 0f, 0.72f))
-        r.fillRect(rect, iqModalSurface().withAlpha(0.96f), CornerRadius.uniform(5f))
-        r.strokeRect(rect, iqAccent().withAlpha(0.42f), 1f, CornerRadius.uniform(5f))
-        var ty = rect.y + 7f
+        r.backend.boxShadow(rect, CornerRadius.uniform(4f), 10f, -3f, Color.of(0f, 0f, 0f, 0.6f))
+        r.fillRect(rect, iqModalSurface().withAlpha(0.97f), CornerRadius.uniform(4f))
+        r.strokeRect(rect, Color.of(1f, 1f, 1f, 0.10f), 1f, CornerRadius.uniform(4f))
+        var ty = rect.y + 5f
         lines.forEach {
-            r.text(it, rect.x + 9f, ty, 7.8f, iqMuted(), fontRegular())
+            r.text(it, rect.x + 7f, ty, 7.8f, iqText().withAlpha(0.88f), fontRegular())
             ty += 9f
         }
     }
 
     private fun drawSmallButton(r: Renderer2D, rect: Rect, label: String) {
-        val hover = rect.contains(mouseXf, mouseYf)
-        r.fillRect(rect, iqButtonSurface().withAlpha(if (hover) 0.78f else 0.58f), CornerRadius.uniform(4f))
-        r.strokeRect(rect, iqAccent().withAlpha(if (hover) 0.78f else 0.56f), 1f, CornerRadius.uniform(4f))
-        r.text(label.uppercase(), rect.centerX, rect.y + 4.25f, 7.0f, iqText(), fontBold(), TextAlign.CENTER)
+        val hover = rect.contains(mouseXf, mouseYf) && !isColorModalOpen()
+        val radius = CornerRadius.uniform(4.5f)
+        r.fillRect(rect, Color.of(1f, 1f, 1f, if (hover) 0.09f else 0.05f), radius)
+        r.strokeRect(rect, Color.of(1f, 1f, 1f, if (hover) 0.16f else 0.09f), 1f, radius)
+        val text = label.lowercase().replaceFirstChar { it.uppercase() }
+        r.text(text, rect.centerX, rect.centerY - 7.6f * 0.47f, 7.6f, if (hover) iqText() else iqText().withAlpha(0.85f), fontSemi(), TextAlign.CENTER)
     }
 
     private fun drawColorSwatch(r: Renderer2D, e: ConfigEntryModel, rect: Rect) {
@@ -850,10 +1018,14 @@ open class IqNanoConfigScreen(
         val hue = if (sat <= 0.001f || bri <= 0.001f) colorHueMemory[key] ?: hsb[0] else hsb[0].also { colorHueMemory[key] = it }
         val hueColor = colorFromRgb(java.awt.Color.HSBtoRGB(hue, 1f, 1f))
         val current = colorFromArgb(argb)
-        val hex = "#%02X%02X%02X".format(rr, gg, bb)
+        val hex = formatColorHex(argb)
+        if (colorHexEditing != null && colorHexEditing != e) cancelColorHexEdit()
+        val hexEditing = colorHexEditing == e
 
         r.fillRect(Rect(0f, 0f, width.toFloat(), height.toFloat()), Color.of(0f, 0f, 0f, 0.42f * anim))
-        actions += ActionHit("color:blocker", Rect(0f, 0f, width.toFloat(), height.toFloat())) {}
+        actions += ActionHit("color:blocker", Rect(0f, 0f, width.toFloat(), height.toFloat())) {
+            if (colorHexEditing != null) commitColorHexEdit()
+        }
         r.fillRect(modal, iqModalSurface().withAlpha(0.97f * anim), CornerRadius.uniform(8f))
         r.strokeRect(modal, iqAccent().withAlpha(0.82f * anim), 1.2f, CornerRadius.uniform(8f))
         r.text("Select Color", modal.x + 18f, modal.y + 16f, 13f, iqText(), fontBold())
@@ -864,9 +1036,28 @@ open class IqNanoConfigScreen(
         }
 
         val preview = Rect(modal.right - 108f, modal.y + 42f, 78f, 23f)
-        r.fillRect(preview, current, CornerRadius.uniform(5f))
-        r.strokeRect(preview, iqAccent().withAlpha(0.42f), 1f, CornerRadius.uniform(5f))
-        r.text(hex, preview.centerX, preview.y + 6f, 8.4f, iqText(), fontBold(), TextAlign.CENTER)
+        val previewHover = preview.contains(mouseXf, mouseYf)
+        if (hexEditing) {
+            r.fillRect(preview, iqSurface().lerp(iqAccent(), 0.08f).withAlpha(0.96f), CornerRadius.uniform(5f))
+            r.strokeRect(preview, iqAccent().withAlpha(0.85f), 1.2f, CornerRadius.uniform(5f))
+            val typed = "#" + colorHexText.toString().uppercase()
+            if (colorHexSelectAll && colorHexText.isNotEmpty()) {
+                val textW = r.textWidth(typed, 8.4f, fontBold())
+                r.fillRect(Rect(preview.centerX - textW / 2f - 1.5f, preview.y + 5f, textW + 3f, 12f), iqAccent().withAlpha(0.35f), CornerRadius.uniform(2f))
+                r.text(typed, preview.centerX, preview.y + 6f, 8.4f, iqText(), fontBold(), TextAlign.CENTER)
+            } else {
+                val caret = ((time * 2.2f).toInt() % 2 == 0)
+                r.text(typed + if (caret) "|" else " ", preview.centerX, preview.y + 6f, 8.4f, iqText(), fontBold(), TextAlign.CENTER)
+            }
+        } else {
+            r.fillRect(preview, current, CornerRadius.uniform(5f))
+            r.strokeRect(preview, iqAccent().withAlpha(if (previewHover) 0.80f else 0.42f), 1f, CornerRadius.uniform(5f))
+            r.text(hex, preview.centerX, preview.y + 6f, 8.4f, iqText(), fontBold(), TextAlign.CENTER)
+        }
+        r.text(if (hexEditing) "Enter to apply" else "Click to type", preview.centerX, preview.bottom + 4f, 7f, iqMuted(), fontRegular(), TextAlign.CENTER)
+        actions += ActionHit("color:hex", preview) {
+            if (colorHexEditing != e) beginColorHexEdit(e, argb)
+        }
 
         val sv = Rect(modal.x + 18f, modal.y + 82f, modal.width - 36f, 118f)
         r.fillRect(sv, hueColor, CornerRadius.uniform(4f))
@@ -876,6 +1067,7 @@ open class IqNanoConfigScreen(
         val svKnob = Point(sv.x + sv.width * sat, sv.y + sv.height * (1f - bri))
         r.strokeRect(Rect(svKnob.x - 5f, svKnob.y - 5f, 10f, 10f), Color.fromHex("#FFFFFF"), 1.6f, CornerRadius.uniform(5f))
         actions += ActionHit("color:sv", sv) {
+            cancelColorHexEdit()
             draggingColorTarget = "sv"
             updateColorFromPicker(e, "sv", mouseXf, mouseYf, sv)
         }
@@ -886,6 +1078,7 @@ open class IqNanoConfigScreen(
         r.strokeRect(Rect(hueX - 4f, hueBar.y - 4f, 8f, 17f), Color.fromHex("#FFFFFF"), 1.5f, CornerRadius.uniform(4f))
         r.text("Hue", hueBar.x, hueBar.y - 14f, 8.5f, iqMuted(), fontMedium())
         actions += ActionHit("color:hue", hueBar.inset(-5f)) {
+            cancelColorHexEdit()
             draggingColorTarget = "hue"
             updateColorFromPicker(e, "hue", mouseXf, mouseYf, hueBar)
         }
@@ -899,6 +1092,7 @@ open class IqNanoConfigScreen(
         r.text("${(a * 100f).roundToInt()}%", alphaBar.right, alphaBar.y - 14f, 8.5f, iqText(), fontSemi(), TextAlign.RIGHT)
         r.text("RGB $rr, $gg, $bb", modal.centerX, modal.bottom - 18f, 8.2f, iqMuted(), fontRegular(), TextAlign.CENTER)
         actions += ActionHit("color:alpha", alphaBar.inset(-5f)) {
+            cancelColorHexEdit()
             draggingColorTarget = "alpha"
             updateColorFromPicker(e, "alpha", mouseXf, mouseYf, alphaBar)
         }
@@ -915,9 +1109,20 @@ open class IqNanoConfigScreen(
             Color.fromHex("#FF0000"),
         )
         val segmentW = rect.width / (colors.size - 1)
+        val radius = 4f
+        val last = colors.lastIndex - 1
         for (i in 0 until colors.lastIndex) {
-            val segment = Rect(rect.x + i * segmentW, rect.y, segmentW + 0.5f, rect.height)
-            r.backend.fillRect(segment, Paint.LinearGradient(Point(segment.x, segment.y), Point(segment.right, segment.y), colors[i], colors[i + 1]), CornerRadius.ZERO)
+            // Overlap by 0.5px to hide seams, but never past the bar's right edge.
+            val segX = rect.x + i * segmentW
+            val segment = Rect(segX, rect.y, if (i == last) rect.right - segX else segmentW + 0.5f, rect.height)
+            // Round only the bar's outer corners so the fill matches the rounded outline.
+            val corners = CornerRadius(
+                if (i == 0) radius else 0f,
+                if (i == last) radius else 0f,
+                if (i == last) radius else 0f,
+                if (i == 0) radius else 0f,
+            )
+            r.backend.fillRect(segment, Paint.LinearGradient(Point(segment.x, segment.y), Point(segment.right, segment.y), colors[i], colors[i + 1]), corners)
         }
         r.strokeRect(rect, Color.fromHex("#FAF1FB").withAlpha(0.30f), 0.8f, CornerRadius.uniform(4f))
     }
@@ -935,28 +1140,50 @@ open class IqNanoConfigScreen(
         val hover = rect.contains(mouseXf, mouseYf)
         r.fillRect(rect, iqButtonSurface().withAlpha(if (hover) 0.76f else 0.42f), CornerRadius.uniform(4f))
         r.strokeRect(rect, iqAccent().withAlpha(if (hover) 0.68f else 0.34f), 1f, CornerRadius.uniform(4f))
-        val tex = IqNanoVg.textures.textureFor(texturePath)
-        if (tex != null) {
-            r.backend.drawImage(tex, rect.inset(rect.width * 0.24f), Color.fromHex("#FFFFFF"), CornerRadius.ZERO)
-        } else {
-            r.icon(id, rect.inset(rect.width * 0.24f), iqText())
-        }
+        r.imageResource(texturePath, rect.inset(rect.width * 0.24f), Color.fromHex("#FFFFFF"), CornerRadius.ZERO)
         if (hover && !tooltip.isNullOrBlank()) hoverTooltip = rect to tooltip
         actions += ActionHit(id, rect, action)
     }
 
-    private fun actionButton(r: Renderer2D, rect: Rect, label: String, action: () -> Unit) {
-        drawSmallButton(r, rect, label)
-        actions += ActionHit(label, rect, action)
-    }
-
     private fun hudEditorButton(r: Renderer2D, rect: Rect, action: () -> Unit) {
-        val hover = rect.contains(mouseXf, mouseYf)
-        r.fillRect(rect, iqButtonSurface().withAlpha(if (hover) 0.76f else 0.50f), CornerRadius.uniform(7f))
-        r.strokeRect(rect, iqAccent().withAlpha(if (hover) 0.78f else 0.58f), 1f, CornerRadius.uniform(7f))
-        r.text("HUD EDITOR", rect.centerX, rect.y + 7.4f, 8.2f, iqText(), fontBold(), TextAlign.CENTER)
+        val h = buttonHover("hud-editor", rect)
+        val radius = CornerRadius.uniform(5f)
+        r.fillRect(rect, Color.of(1f, 1f, 1f, 0.045f + 0.04f * h), radius)
+        r.strokeRect(rect, Color.of(1f, 1f, 1f, 0.08f + 0.07f * h), 1f, radius)
+        val label = "Edit HUD"
+        val size = 8.8f
+        val iconSize = 9f
+        val gap = 5.5f
+        val total = iconSize + gap + r.textWidth(label, size, fontSemi())
+        val x = rect.centerX - total / 2f
+        val color = iqMuted().lerp(iqText(), 0.65f + 0.35f * h)
+        r.icon("layout", Rect(x, rect.centerY - iconSize / 2f, iconSize, iconSize), color)
+        r.text(label, x + iconSize + gap, rect.centerY - size * 0.47f, size, color, fontSemi())
         actions += ActionHit("hud-editor", rect, action)
     }
+
+    /** Hover amount for a button, eased over time; reads the same in every frame rate. */
+    private fun buttonHover(id: String, rect: Rect): Float {
+        val hover = rect.contains(mouseXf, mouseYf) && !isColorModalOpen() && contextMenuEntry == null
+        val next = approach(buttonHoverAnim[id] ?: 0f, if (hover) 1f else 0f, (smoothAmount * 1.6f).coerceAtMost(1f))
+        buttonHoverAnim[id] = next
+        return next
+    }
+
+    /** Borderless square icon button: muted icon, a soft backdrop on hover. */
+    private fun ghostButton(r: Renderer2D, rect: Rect, id: String, tooltip: String?, action: () -> Unit, drawIcon: (Rect, Color) -> Unit) {
+        val h = buttonHover(id, rect)
+        if (h > 0.01f) r.fillRect(rect, Color.of(1f, 1f, 1f, 0.07f * h), CornerRadius.uniform(5f))
+        drawIcon(rect.inset(rect.width * 0.27f), iqMuted().lerp(iqText(), 0.25f + 0.75f * h))
+        if (rect.contains(mouseXf, mouseYf) && !tooltip.isNullOrBlank()) hoverTooltip = rect to tooltip
+        actions += ActionHit(id, rect, action)
+    }
+
+    private fun ghostTextureButton(r: Renderer2D, rect: Rect, id: String, texturePath: String, tooltip: String?, action: () -> Unit) =
+        ghostButton(r, rect, id, tooltip, action) { icon, color -> r.imageResource(texturePath, icon, color, CornerRadius.ZERO) }
+
+    private fun ghostIconButton(r: Renderer2D, rect: Rect, id: String, icon: String, tooltip: String?, action: () -> Unit) =
+        ghostButton(r, rect, id, tooltip, action) { iconRect, color -> r.icon(icon, iconRect, color) }
 
     private fun visibleEntries(entries: List<ConfigEntryModel>): List<VisibleEntry> {
         val q = query.toString().trim().lowercase()
@@ -986,12 +1213,12 @@ open class IqNanoConfigScreen(
     ): Boolean {
         var anyVisible = false
         entries.forEach { e ->
-            val visibility = visibilityAnim[entryKey(e)] ?: if (e.isVisible) 1f else 0f
+            val visibility = easeInOut(visibilityAnim[entryKey(e)] ?: if (e.isVisible) 1f else 0f)
             if (!e.isVisible && visibility <= 0.02f) return@forEach
             val selfMatches = queryText.isBlank() ||
                     displayLabel(entryLabel(e)).lowercase().contains(queryText) ||
                     (e.getDescription() ?: "").lowercase().contains(queryText)
-            if (entryType(e) == EntryType.SECTION_HEADER) {
+            if (isExpandable(e)) {
                 val matchingNested = mutableListOf<VisibleEntry>()
                 val hasVisibleChildren = collectVisibleEntries(children(e).orEmpty(), queryText, depth + 1, 1f, matchingNested)
                 if (selfMatches || hasVisibleChildren) {
@@ -1003,9 +1230,9 @@ open class IqNanoConfigScreen(
                         val expansion = parentExpansion * visibility
                         nested.forEach { out += it.copy(expansion = it.expansion * expansion) }
                     } else {
-                        val progress = sectionAnim[sectionKey(e)] ?: if (e.isExpanded) 1f else 0f
+                        val progress = easeInOut(sectionAnim[sectionKey(e)] ?: if (isOpen(e)) 1f else 0f)
                         val expansion = parentExpansion * visibility * progress
-                        if (e.isExpanded || progress > 0.02f) {
+                        if (progress > 0.002f) {
                             val nested = mutableListOf<VisibleEntry>()
                             collectVisibleEntries(children(e).orEmpty(), "", depth + 1, 1f, nested)
                             nested.forEach { out += it.copy(expansion = it.expansion * expansion) }
@@ -1086,7 +1313,7 @@ open class IqNanoConfigScreen(
         numberInputHits.firstOrNull { it.rect.contains(mouseXf, mouseYf) }?.let {
             if (!inContent) return@let
             searchFocused = false
-            if (doubled) beginNumberEdit(it.entry)
+            if (doubled || numberOnly(it.entry)) beginNumberEdit(it.entry)
             return true
         }
         if (inContent) scrollbarHit?.let { bar ->
@@ -1100,7 +1327,7 @@ open class IqNanoConfigScreen(
                 val thumbH = (bar.thumb.height - 10f).coerceAtLeast(1f)
                 val trackH = bar.track.height
                 val thumbY = (mouseYf - bar.track.y - thumbH / 2f).coerceIn(0f, trackH - thumbH)
-                scroll = if (trackH <= thumbH) 0f else (thumbY / (trackH - thumbH) * maxScroll).coerceIn(0f, maxScroll)
+                jumpScroll(if (trackH <= thumbH) 0f else (thumbY / (trackH - thumbH) * maxScroll).coerceIn(0f, maxScroll))
                 saveUiSession()
                 draggingScrollbar = true
                 scrollbarDragOffset = thumbH / 2f
@@ -1116,13 +1343,14 @@ open class IqNanoConfigScreen(
             return true
         }
         sidebarHits.firstOrNull { it.rect.contains(mouseXf, mouseYf) }?.let {
+            if (selectedCategory != it.index || query.isNotEmpty()) contentEnter = 0f
             selectedCategory = it.index
-                scroll = 0f
-                query.clear()
-                openSelect = null
-                searchFocused = false
-                saveUiSession()
-                return true
+            jumpScroll(0f)
+            query.clear()
+            openSelect = null
+            searchFocused = false
+            saveUiSession()
+            return true
         }
         rows.firstOrNull { it.rect.contains(mouseXf, mouseYf) }?.let { hit ->
             if (!inContent) return@let
@@ -1153,6 +1381,17 @@ open class IqNanoConfigScreen(
                         !current
                     }
                     setField(entryField(e), next)
+                } else if (isExpandable(e)) {
+                    // On: the toggle turns it off, the rest of the card opens/closes the options.
+                    // Off: any click turns it on and opens the options.
+                    val on = isFeatureOn(e)
+                    if (on && !isOnToggle(e, x)) {
+                        e.toggleExpanded()
+                    } else {
+                        setField(entryField(e), !on)
+                        if (!on && !e.isExpanded) e.toggleExpanded()
+                    }
+                    saveUiSession()
                 } else {
                     setField(entryField(e), !(fieldValue(entryField(e)) as? Boolean ?: false))
                 }
@@ -1166,15 +1405,25 @@ open class IqNanoConfigScreen(
             EntryType.COLOR -> {
                 rememberColorHue(e)
                 colorModalProgress = 0f
+                cancelColorHexEdit()
                 colorEditing = e
             }
             EntryType.INT_SLIDER, EntryType.FLOAT_SLIDER, EntryType.DOUBLE_SLIDER -> {
+                if (numberOnly(e)) {
+                    beginNumberEdit(e)
+                    return
+                }
                 editingNumber = null
                 draggingSlider = e
                 updateSlider(e, x)
             }
             else -> {}
         }
+    }
+
+    private fun isOnToggle(e: ConfigEntryModel, x: Float): Boolean {
+        val rowRect = rows.firstOrNull { it.entry == e }?.rect ?: return false
+        return centeredActionRect(rowRect, 28f, 13.5f).inset(-6f).contains(x, mouseYf)
     }
 
     private fun openContextMenu(entry: ConfigEntryModel, rowRect: Rect) {
@@ -1221,7 +1470,7 @@ open class IqNanoConfigScreen(
 
     private fun collectResetFields(entry: ConfigEntryModel, out: MutableSet<Field>) {
         entryField(entry)?.let { out += it }
-        if (entryType(entry) == EntryType.SECTION_HEADER) {
+        if (isExpandable(entry)) {
             children(entry).orEmpty().forEach { collectResetFields(it, out) }
         }
     }
@@ -1248,7 +1497,7 @@ open class IqNanoConfigScreen(
                 val thumbH = (bar.thumb.height - 10f).coerceAtLeast(1f)
                 val trackH = bar.track.height
                 val thumbY = (click.y().toFloat() - bar.track.y - scrollbarDragOffset).coerceIn(0f, trackH - thumbH)
-                scroll = if (trackH <= thumbH) 0f else (thumbY / (trackH - thumbH) * maxScroll).coerceIn(0f, maxScroll)
+                jumpScroll(if (trackH <= thumbH) 0f else (thumbY / (trackH - thumbH) * maxScroll).coerceIn(0f, maxScroll))
                 saveUiSession()
                 return true
             }
@@ -1306,6 +1555,42 @@ open class IqNanoConfigScreen(
 
     override fun keyPressed(input: KeyEvent): Boolean {
         if (closing) return true
+        val hexEntry = colorHexEditing
+        if (hexEntry != null && colorEditing == hexEntry) {
+            return when {
+                input.key() == InputConstants.KEY_RETURN || input.key() == InputConstants.KEY_NUMPADENTER -> {
+                    commitColorHexEdit()
+                    true
+                }
+                input.key() == InputConstants.KEY_ESCAPE -> {
+                    cancelColorHexEdit()
+                    true
+                }
+                input.key() == InputConstants.KEY_BACKSPACE -> {
+                    if (colorHexSelectAll) colorHexText.clear()
+                    else if (colorHexText.isNotEmpty()) colorHexText.deleteCharAt(colorHexText.length - 1)
+                    colorHexSelectAll = false
+                    true
+                }
+                input.hasControlDown() && input.key() == InputConstants.KEY_A -> {
+                    colorHexSelectAll = true
+                    true
+                }
+                input.hasControlDown() && input.key() == InputConstants.KEY_C -> {
+                    Minecraft.getInstance().keyboardHandler.clipboard = "#" + colorHexText.toString().uppercase()
+                    true
+                }
+                input.hasControlDown() && input.key() == InputConstants.KEY_V -> {
+                    val pasted = Minecraft.getInstance().keyboardHandler.clipboard.trim()
+                    if (colorHexSelectAll) colorHexText.clear()
+                    colorHexSelectAll = false
+                    appendColorHex(pasted)
+                    true
+                }
+                else -> true
+            }
+        }
+        if (colorHexEditing != null) cancelColorHexEdit()
         if (input.key() == InputConstants.KEY_ESCAPE && colorEditing != null) {
             draggingColorTarget = null
             colorEditing = null
@@ -1334,7 +1619,7 @@ open class IqNanoConfigScreen(
             InputConstants.KEY_BACKSPACE -> {
                 if (query.isNotEmpty()) {
                     query.deleteCharAt(query.length - 1)
-                    scroll = 0f
+                    jumpScroll(0f)
                     saveUiSession()
                 }
                 openSelect = null
@@ -1351,6 +1636,13 @@ open class IqNanoConfigScreen(
 
     override fun charTyped(input: CharacterEvent): Boolean {
         if (closing) return true
+        if (colorHexEditing != null && colorEditing == colorHexEditing) {
+            val typed = String(Character.toChars(input.codepoint()))
+            if (colorHexSelectAll && typed.any { it.isHexDigitChar() }) colorHexText.clear()
+            colorHexSelectAll = false
+            appendColorHex(typed)
+            return true
+        }
         editingNumber?.let {
             val c = input.codepoint().toChar()
             if (c.isDigit() || c == '.' || c == '-' || c == ',') {
@@ -1362,7 +1654,7 @@ open class IqNanoConfigScreen(
         val c = input.codepoint().toChar()
         if (!Character.isISOControl(c)) {
             query.append(c)
-            scroll = 0f
+            jumpScroll(0f)
             openSelect = null
             saveUiSession()
         }
@@ -1370,6 +1662,7 @@ open class IqNanoConfigScreen(
     }
 
     private fun updateSlider(e: ConfigEntryModel, x: Float) {
+        if (numberOnly(e)) return
         val row = rows.firstOrNull { it.entry == e } ?: return
         val bar = sliderRects(row.rect, e).second
         val t = ((x - bar.x) / bar.width).coerceIn(0f, 1f)
@@ -1382,7 +1675,9 @@ open class IqNanoConfigScreen(
         val y = if (hasDescription) row.y + 10f else row.centerY - 5f
         val barW = (row.width * 0.23f).coerceIn(68f, 96f)
         val bar = Rect(row.right - 20f - barW, y, barW, 10f)
-        val value = Rect(bar.x - 39f, y - 2.5f, 31f, 15f)
+        // Number-only fields: a wider box at the row's right edge, no bar.
+        val value = if (numberOnly(e)) Rect(row.right - 20f - 46f, y - 2.5f, 46f, 15f)
+        else Rect(bar.x - 39f, y - 2.5f, 31f, 15f)
         return value to bar
     }
 
@@ -1423,6 +1718,69 @@ open class IqNanoConfigScreen(
     }
 
     private fun isColorModalOpen(): Boolean = colorEditing != null
+
+    private fun Char.isHexDigitChar(): Boolean = this in '0'..'9' || this in 'a'..'f' || this in 'A'..'F'
+
+    /** #RRGGBB when opaque, #RRGGBBAA when the color has transparency. */
+    private fun formatColorHex(argb: Int): String {
+        val a = (argb ushr 24) and 255
+        val rgb = "#%02X%02X%02X".format((argb ushr 16) and 255, (argb ushr 8) and 255, argb and 255)
+        return if (a == 255) rgb else rgb + "%02X".format(a)
+    }
+
+    private fun beginColorHexEdit(e: ConfigEntryModel, argb: Int) {
+        colorHexEditing = e
+        colorHexText.clear()
+        colorHexText.append(formatColorHex(argb).removePrefix("#"))
+        colorHexSelectAll = true
+        draggingColorTarget = null
+    }
+
+    private fun cancelColorHexEdit() {
+        colorHexEditing = null
+        colorHexText.clear()
+        colorHexSelectAll = false
+    }
+
+    /** Keeps only hex digits (drops '#', "0x", spaces), capped at 8 digits. */
+    private fun appendColorHex(raw: String) {
+        var text = raw.trim()
+        if (text.startsWith("0x") || text.startsWith("0X")) text = text.substring(2)
+        for (c in text) {
+            if (colorHexText.length >= 8) break
+            if (c.isHexDigitChar()) colorHexText.append(c)
+        }
+    }
+
+    /**
+     * Accepts RGB, RGBA, RRGGBB and RRGGBBAA. Without alpha digits the current opacity is kept.
+     * Returns null when the text is not a valid length.
+     */
+    private fun parseColorHex(text: String, currentArgb: Int): Int? {
+        val digits = text.trim().removePrefix("#")
+        if (digits.isEmpty() || !digits.all { it.isHexDigitChar() }) return null
+        val full = when (digits.length) {
+            3, 4 -> digits.map { "$it$it" }.joinToString("")
+            6, 8 -> digits
+            else -> return null
+        }
+        val r = full.substring(0, 2).toInt(16)
+        val g = full.substring(2, 4).toInt(16)
+        val b = full.substring(4, 6).toInt(16)
+        val a = if (full.length == 8) full.substring(6, 8).toInt(16) else (currentArgb ushr 24) and 255
+        return argb(a, r, g, b)
+    }
+
+    private fun commitColorHexEdit() {
+        val e = colorHexEditing ?: return
+        val current = (fieldValue(entryField(e)) as? Number)?.toInt() ?: 0xFFFFFFFF.toInt()
+        val parsed = parseColorHex(colorHexText.toString(), current)
+        if (parsed != null) {
+            setField(entryField(e), parsed)
+            rememberColorHue(e)
+        }
+        cancelColorHexEdit()
+    }
 
     private fun rememberColorHue(e: ConfigEntryModel) {
         val argb = (fieldValue(entryField(e)) as? Number)?.toInt() ?: return
@@ -1469,21 +1827,6 @@ open class IqNanoConfigScreen(
         setField(entryField(e), next)
     }
 
-    private fun setColorChannel(e: ConfigEntryModel, channel: Int, value: Int) {
-        val old = (fieldValue(entryField(e)) as? Number)?.toInt() ?: 0xFFFFFFFF.toInt()
-        val a = (old ushr 24) and 255
-        val r = (old ushr 16) and 255
-        val g = (old ushr 8) and 255
-        val b = old and 255
-        val next = when (channel) {
-            0 -> argb(a, value, g, b)
-            1 -> argb(a, r, value, b)
-            2 -> argb(a, r, g, value)
-            else -> argb(value, r, g, b)
-        }
-        setField(entryField(e), next)
-    }
-
     private fun fieldValue(field: Field?): Any? = try {
         field?.get(null)
     } catch (_: Throwable) {
@@ -1517,6 +1860,7 @@ open class IqNanoConfigScreen(
 
     override fun removed() {
         searchFocused = false
+        editingNumber = null
         saveConfig()
         super.removed()
     }
@@ -1527,24 +1871,36 @@ open class IqNanoConfigScreen(
 
     override fun isPauseScreen(): Boolean = false
 
-    override fun isInputCaptured(): Boolean = searchFocused || super.isInputCaptured()
+    override fun isInputCaptured(): Boolean = searchFocused || colorHexEditing != null || super.isInputCaptured()
 
     private fun updateAnimations() {
+        val now = System.nanoTime()
+        frameDt = if (lastFrameNanos == 0L) 1f / 60f else ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+        lastFrameNanos = now
         val enabled = IqNanoGlobalConfigScreen.isSharedAnimationsEnabled()
         val speed = IqNanoGlobalConfigScreen.getSharedAnimationSpeed().toFloat().coerceIn(0.1f, 1f)
-        val amount = if (enabled) (0.10f + speed * 0.26f).coerceIn(0.12f, 0.42f) else 1f
+        // Speed 0.1 -> 340 ms, 1.0 -> 200 ms. With GUI Animations OFF, toggles, options and scroll still move
+        // (130 ms) so state changes never pop; only the panel and page transitions are skipped.
+        val duration = if (enabled) 0.355f - speed * 0.155f else 0.13f
+        smoothAmount = 1f - exp(-frameDt * (3.2f / duration))
+        timedStep = frameDt / duration
+        val pageStep = if (enabled) timedStep else 1f
+        val amount = smoothAmount
         val hoveredEntry = if (isMouseInContent() && !isMouseOverSelectDropdown() && !isColorModalOpen()) {
             rows.firstOrNull { it.rect.contains(mouseXf, mouseYf) }?.entry
         } else {
             null
         }
-        openProgress = approach(openProgress, if (closing) 0.82f else 1f, amount)
-        closeProgress = approach(closeProgress, if (closing) 1f else 0f, if (enabled) (amount * 1.65f).coerceIn(0.28f, 0.72f) else 1f)
+        openProgress = stepTo(openProgress, if (closing) 0.82f else 1f, pageStep * 0.85f)
+        closeProgress = stepTo(closeProgress, if (closing) 1f else 0f, pageStep * 1.25f)
         searchFocusAnim = approach(searchFocusAnim, if (searchFocused) 1f else 0f, amount)
         colorModalProgress = approach(colorModalProgress, if (colorEditing != null) 1f else 0f, amount)
+        contentEnter = stepTo(contentEnter, 1f, pageStep * 0.9f)
+        scrollView = approach(scrollView, scroll, 1f - exp(-frameDt * 14f))
+        if (kotlin.math.abs(scrollView - scroll) < 0.05f) scrollView = scroll
 
         categories.forEachIndexed { index, category ->
-            categoryAnim[category.id()] = approach(categoryAnim[category.id()] ?: 0f, if (index == selectedCategory) 1f else 0f, amount)
+            categoryAnim[category.id()] = stepTo(categoryAnim[category.id()] ?: 0f, if (index == selectedCategory) 1f else 0f, timedStep)
             val shouldAnimateEntries = query.isNotBlank() || index == selectedCategory
             if (shouldAnimateEntries) category.entries().forEach { updateEntryAnimation(it, amount, hoveredEntry) }
         }
@@ -1553,21 +1909,21 @@ open class IqNanoConfigScreen(
     private fun updateEntryAnimation(entry: ConfigEntryModel, amount: Float, hoveredEntry: ConfigEntryModel?) {
         val key = entryKey(entry)
         val visibleTarget = if (entry.isVisible) 1f else 0f
-        visibilityAnim[key] = approach(visibilityAnim[key] ?: visibleTarget, visibleTarget, amount)
+        visibilityAnim[key] = stepTo(visibilityAnim[key] ?: visibleTarget, visibleTarget, timedStep)
         val hoverTarget = if (hoveredEntry == entry) 1f else 0f
-        val hoverAmount = if (hoverTarget > 0f) 0.52f else 0.78f
-        rowHoverAnim[key] = approach(rowHoverAnim[key] ?: 0f, hoverTarget, hoverAmount)
+        rowHoverAnim[key] = approach(rowHoverAnim[key] ?: 0f, hoverTarget, (amount * 1.6f).coerceAtMost(1f))
         if (entryType(entry) == EntryType.BOOLEAN) {
             val on = fieldValue(entryField(entry)) as? Boolean == true
-            toggleAnim[key] = approach(toggleAnim[key] ?: if (on) 1f else 0f, if (on) 1f else 0f, amount)
+            toggleAnim[key] = stepTo(toggleAnim[key] ?: if (on) 1f else 0f, if (on) 1f else 0f, timedStep)
         }
-        if (entryType(entry) == EntryType.SECTION_HEADER) {
+        if (isExpandable(entry)) {
             if (!entry.isVisible && entry.isExpanded) {
                 entry.toggleExpanded()
                 sectionAnim[sectionKey(entry)] = 0f
             }
-            sectionAnim[sectionKey(entry)] = approach(sectionAnim[sectionKey(entry)] ?: if (entry.isExpanded) 1f else 0f, if (entry.isExpanded) 1f else 0f, amount)
-            if (entry.isExpanded || (sectionAnim[sectionKey(entry)] ?: 0f) > 0.02f || query.isNotBlank()) {
+            val open = isOpen(entry)
+            sectionAnim[sectionKey(entry)] = stepTo(sectionAnim[sectionKey(entry)] ?: if (open) 1f else 0f, if (open) 1f else 0f, timedStep * 0.72f)
+            if (open || (sectionAnim[sectionKey(entry)] ?: 0f) > 0.0f || query.isNotBlank()) {
                 children(entry).orEmpty().forEach { updateEntryAnimation(it, amount, hoveredEntry) }
             }
         }
@@ -1578,6 +1934,22 @@ open class IqNanoConfigScreen(
 
     private fun approach(current: Float, target: Float, amount: Float): Float =
         current + (target - current) * amount.coerceIn(0f, 1f)
+
+    /** Linear step toward [target]; read it through [easeInOut] or [easeOut]. */
+    private fun stepTo(current: Float, target: Float, step: Float): Float =
+        if (current < target) min(target, current + step) else max(target, current - step)
+
+    private fun jumpScroll(value: Float) {
+        scroll = value
+        scrollView = value
+    }
+
+    /** A feature card only opens while its feature is on; a plain section opens whenever expanded. */
+    private fun isOpen(e: ConfigEntryModel): Boolean =
+        e.isExpanded && (entryType(e) != EntryType.BOOLEAN || isFeatureOn(e))
+
+    private fun isFeatureOn(e: ConfigEntryModel): Boolean =
+        fieldValue(entryField(e)) as? Boolean == true
 
     private fun beginClose(target: Screen?) {
         if (closing) return
@@ -1600,16 +1972,16 @@ open class IqNanoConfigScreen(
             val savedQuery = store.getOrDefault(UI_SESSION_QUERY, "")
             query.clear()
             if (savedQuery.isNotBlank()) query.append(savedQuery)
-            scroll = store.getOrDefault(UI_SESSION_SCROLL, java.lang.Double.valueOf(0.0)).toFloat()
+            jumpScroll(store.getOrDefault(UI_SESSION_SCROLL, java.lang.Double.valueOf(0.0)).toFloat())
             restoreExpandedSections(store.getOrDefault(UI_SESSION_EXPANDED_SECTIONS, ""))
         } else {
             selectedCategory = 0
             query.clear()
-            scroll = 0f
+            jumpScroll(0f)
             restoreExpandedSections("")
         }
         selectedCategory = selectedCategory.coerceIn(0, (categories.size - 1).coerceAtLeast(0))
-        scroll = scroll.coerceAtLeast(0f)
+        jumpScroll(scroll.coerceAtLeast(0f))
     }
 
     private fun saveUiSession() {
@@ -1630,7 +2002,7 @@ open class IqNanoConfigScreen(
     private fun indexSectionPaths(entries: List<ConfigEntryModel>, parentPath: String) {
         val labelCounts = HashMap<String, Int>()
         entries.forEach { entry ->
-            if (entryType(entry) == EntryType.SECTION_HEADER) {
+            if (isExpandable(entry)) {
                 val label = entryLabel(entry)
                 val count = labelCounts.merge(label, 1, Int::plus) ?: 1
                 val key = "$parentPath/${label.replace("/", "\\/")}#$count"
@@ -1644,7 +2016,7 @@ open class IqNanoConfigScreen(
         val expanded = saved.lineSequence().filter { it.isNotBlank() }.toHashSet()
         sectionPaths.forEach { (entry, key) ->
             if (entry.isExpanded != (key in expanded)) entry.toggleExpanded()
-            sectionAnim[sectionKey(entry)] = if (entry.isExpanded) 1f else 0f
+            sectionAnim[sectionKey(entry)] = if (isOpen(entry)) 1f else 0f
         }
     }
 
@@ -1747,13 +2119,17 @@ open class IqNanoConfigScreen(
     }
 
     private fun textColumnWidth(entry: ConfigEntryModel, rect: Rect): Float {
+        // Room for the control on the right only (plus the 16px title inset), so descriptions run up to it.
         val reserved = when (entryType(entry)) {
-            EntryType.BOOLEAN -> if (isBuildProgressStyle(entry)) 176f else 150f
-            EntryType.BUTTON -> 150f
-            EntryType.SELECT -> 214f
+            EntryType.BOOLEAN -> when {
+                isBuildProgressStyle(entry) -> 150f
+                else -> 84f
+            }
+            EntryType.BUTTON -> 92f
+            EntryType.SELECT -> 190f
             EntryType.INT_SLIDER, EntryType.FLOAT_SLIDER, EntryType.DOUBLE_SLIDER -> 198f
-            EntryType.COLOR -> 130f
-            EntryType.SECTION_HEADER -> 150f
+            EntryType.COLOR -> 86f
+            EntryType.SECTION_HEADER -> 40f
             else -> 24f
         }.coerceAtMost(rect.width * 0.52f)
         return (rect.width - reserved).coerceAtLeast(90f)
@@ -1880,21 +2256,6 @@ open class IqNanoConfigScreen(
         r.text(text, x, y, size, face, fontBold())
     }
 
-    private fun drawLogoChromaOutline(r: Renderer2D, logo: Rect) {
-        val animEnabled = IqNanoGlobalConfigScreen.isSharedAnimationsEnabled()
-        val speed = IqNanoGlobalConfigScreen.getSharedAnimationSpeed().toFloat().coerceIn(0.1f, 1f)
-        val t = if (animEnabled) time * (0.55f + speed * 0.9f) else 0f
-        val a = ((sin(t) + 1f) * 0.5f).coerceIn(0f, 1f)
-        val b = ((sin(t + 2.09f) + 1f) * 0.5f).coerceIn(0f, 1f)
-        val primary = iqAccent().lerp(iqAccentHot(), a)
-        val secondary = iqAccentHot().lerp(iqAccentGlow(), b)
-        val pulseAlpha = 0.56f + if (animEnabled) pulse(0.16f, 1.1f) else 0f
-
-        r.strokeRect(logo.inset(-2.4f), primary.withAlpha(0.18f * pulseAlpha), 2.1f, CornerRadius.uniform(9f))
-        r.strokeRect(logo.inset(-1.5f), secondary.withAlpha(0.34f * pulseAlpha), 1.15f, CornerRadius.uniform(8f))
-        r.strokeRect(logo.inset(-0.7f), Color.fromHex("#FFFFFF").withAlpha(0.08f + 0.06f * pulseAlpha), 0.75f, CornerRadius.uniform(7.5f))
-    }
-
     private fun pulse(amount: Float, speed: Float): Float =
         ((sin(time * speed * PI.toFloat()) + 1f) * 0.5f) * amount
 
@@ -1947,6 +2308,19 @@ open class IqNanoConfigScreen(
     }
 
     companion object {
+        private const val FOCUS_HIGHLIGHT_SECONDS = 2.4f
+        /** Distance from a row's right edge to the center of its expand arrow. */
+        private const val EXPAND_ARROW_INSET = 15f
+
+        private fun easeInOut(t: Float): Float {
+            val x = t.coerceIn(0f, 1f)
+            return if (x < 0.5f) 4f * x * x * x else 1f - (-2f * x + 2f).let { it * it * it } / 2f
+        }
+
+        private fun easeOut(t: Float): Float {
+            val x = 1f - t.coerceIn(0f, 1f)
+            return 1f - x * x * x
+        }
         private val UI_SCALE = DataKey.of("globalcfg.uiScale", Double::class.javaObjectType)
         private val UI_SESSION_CATEGORY = DataKey.of("globalcfg.session.category", Int::class.javaObjectType)
         private val UI_SESSION_QUERY = DataKey.of("globalcfg.session.query", String::class.java)
@@ -1973,7 +2347,7 @@ open class IqNanoConfigScreen(
             null
         }
 
-        private fun modVersion(): String =
+        internal fun modVersion(): String =
             net.fabricmc.loader.api.FabricLoader.getInstance()
                 .getModContainer("iqaddons")
                 .map { it.metadata.version.friendlyString }
@@ -1988,6 +2362,7 @@ open class IqNanoConfigScreen(
         private val F_FIELD = modelField("field")
         private val F_RANGE_MIN = modelField("rangeMin")
         private val F_RANGE_MAX = modelField("rangeMax")
+        private val F_NUMBER_ONLY = modelField("numberOnly")
         private val F_BUTTON_TEXT = modelField("buttonText")
         private val F_BUTTON_ACTION = modelField("buttonAction")
         private val F_ENUM_VALUES = modelField("enumValues")
@@ -2000,6 +2375,7 @@ open class IqNanoConfigScreen(
         private fun separatorLabel(e: ConfigEntryModel): String? = F_SEPARATOR.get(e) as? String
         private fun entryField(e: ConfigEntryModel): Field? = F_FIELD.get(e) as? Field
         private fun rangeMin(e: ConfigEntryModel): Double = (F_RANGE_MIN.get(e) as? Number)?.toDouble() ?: 0.0
+        private fun numberOnly(e: ConfigEntryModel): Boolean = F_NUMBER_ONLY.get(e) as? Boolean ?: false
         private fun rangeMax(e: ConfigEntryModel): Double = (F_RANGE_MAX.get(e) as? Number)?.toDouble() ?: 1.0
         private fun buttonText(e: ConfigEntryModel): String? = F_BUTTON_TEXT.get(e) as? String
         private fun buttonAction(e: ConfigEntryModel): Runnable? = F_BUTTON_ACTION.get(e) as? Runnable
@@ -2008,6 +2384,9 @@ open class IqNanoConfigScreen(
         private fun enumDescription(e: ConfigEntryModel, value: Any?): String? =
             (F_ENUM_DESCRIPTION_RESOLVER.get(e) as? java.util.function.Function<Any?, String?>)?.apply(value)
         private fun children(e: ConfigEntryModel): List<ConfigEntryModel>? = F_CHILDREN.get(e) as? List<ConfigEntryModel>
+
+        /** A section, or a feature card whose own options open below it. */
+        private fun isExpandable(e: ConfigEntryModel): Boolean = children(e) != null
 
         private fun saveResourcefulConfig() {
             try {

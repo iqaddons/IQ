@@ -21,6 +21,8 @@ import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
 import net.minecraft.ChatFormatting;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -33,6 +35,7 @@ import static net.iqaddons.mod.IQConstants.CRIMSON_ESSENCE_ID;
 public final class ChestProfitUtil {
 
     private static final ChestProfitCalculator CHEST_PROFIT_CALCULATOR;
+    private static final java.util.regex.Pattern QUANTITY_SUFFIX = java.util.regex.Pattern.compile("\\s+x[\\d,]+\\s*$");
     private static final int BUY_SLOT = 31;
     private static final int INFO_SLOT = 49;
 
@@ -63,21 +66,45 @@ public final class ChestProfitUtil {
     }
 
     public static @NotNull ChestValueBreakdown analyzeChest(@NotNull List<Slot> slots) {
-        List<ItemStack> chestItems = new ArrayList<>();
-        List<ChestItemValue> items = new ArrayList<>();
+        return analyzeItems(getChestItems(slots), parseKeyType(slots));
+    }
 
+    /**
+     * Values a reward chest before it is opened, from the "Contents" lore of the chest
+     * button in the {@code Kuudra - <tier>} menu.
+     */
+    public static @NotNull ChestValueBreakdown analyzePreview(@NotNull ItemStack chestButton, @NotNull ChestKeyType keyType) {
+        return analyzeItems(ChestPreviewParser.parseContents(chestButton), keyType);
+    }
+
+    public static @NotNull List<ItemStack> getChestItems(@NotNull List<Slot> slots) {
+        List<ItemStack> chestItems = new ArrayList<>();
         for (int slotId = 9; slotId <= 17; slotId++) {
             if (slotId >= slots.size()) {
                 continue;
             }
 
             ItemStack stack = slots.get(slotId).getItem();
-            if (stack == null || stack.isEmpty()) {
-                continue;
+            if (stack != null && !stack.isEmpty()) {
+                chestItems.add(stack);
             }
+        }
+        return chestItems;
+    }
 
-            chestItems.add(stack);
+    public static double calculateItemValue(@NotNull ItemStack stack) {
+        return CHEST_PROFIT_CALCULATOR.calculateItemValue(stack);
+    }
 
+    public static boolean isShard(@NotNull ItemStack stack) {
+        String itemId = resolveItemId(stack);
+        return itemId != null && itemId.startsWith("SHARD_");
+    }
+
+    private static @NotNull ChestValueBreakdown analyzeItems(@NotNull List<ItemStack> chestItems, @NotNull ChestKeyType keyType) {
+        List<ChestItemValue> items = new ArrayList<>();
+
+        for (ItemStack stack : chestItems) {
             String itemId = resolveItemId(stack);
             int quantity = Math.max(1, resolveItemQuantity(stack));
             double itemValue = CHEST_PROFIT_CALCULATOR.calculateItemValue(stack);
@@ -99,14 +126,16 @@ public final class ChestProfitUtil {
                 }
             }
 
+            // The quantity is drawn by the widget in one style, so drop the " xN" that
+            // some names (and every preview lore line) already carry.
             items.add(new ChestItemValue(
-                    stack.getHoverName(),
-                    Math.max(1, stack.getCount()),
+                    stripQuantitySuffix(stack.getHoverName()),
+                    quantity,
                     itemValue
             ));
         }
 
-        ChestContents contents = new ChestContents(chestItems, parseKeyType(slots));
+        ChestContents contents = new ChestContents(chestItems, keyType);
         double totalValue = CHEST_PROFIT_CALCULATOR.calculateTotalValue(contents);
         double keyCost = ItemPriceManager.get().calculateKeyPrice(contents.keyType());
 
@@ -183,6 +212,29 @@ public final class ChestProfitUtil {
         return !loreJoined.contains(blockedPhrase.toLowerCase());
     }
 
+    /** Removes a trailing " x123" / " x1,234" from a name, keeping the style of each part. */
+    private static @NotNull Component stripQuantitySuffix(@NotNull Component name) {
+        String full = name.getString();
+        java.util.regex.Matcher matcher = QUANTITY_SUFFIX.matcher(full);
+        if (!matcher.find()) {
+            return name;
+        }
+
+        int keep = matcher.start();
+        MutableComponent result = Component.empty();
+        int[] consumed = {0};
+        name.visit((style, text) -> {
+            int remaining = keep - consumed[0];
+            if (remaining > 0 && !text.isEmpty()) {
+                String part = text.length() <= remaining ? text : text.substring(0, remaining);
+                result.append(Component.literal(part).setStyle(style));
+            }
+            consumed[0] += text.length();
+            return Optional.empty();
+        }, Style.EMPTY);
+        return result;
+    }
+
     public static int resolveItemQuantity(@NotNull ItemStack stack) {
         String name = StringUtils.stripFormatting(stack.getHoverName().getString());
         int index = name.lastIndexOf(" x");
@@ -238,7 +290,7 @@ public final class ChestProfitUtil {
                         || line.contains("free reward chest"));
     }
 
-    private static @Nullable String resolveItemId(@NotNull ItemStack stack) {
+    public static @Nullable String resolveItemId(@NotNull ItemStack stack) {
         String itemId = getSkyblockItemId(stack);
         if (itemId != null && !itemId.isBlank()) {
             return itemId;
@@ -296,7 +348,7 @@ public final class ChestProfitUtil {
         return null;
     }
 
-    private static @Nullable String getSkyblockItemId(@NotNull ItemStack stack) {
+    public static @Nullable String getSkyblockItemId(@NotNull ItemStack stack) {
         CustomData customData = stack.get(DataComponents.CUSTOM_DATA);
         if (customData == null) return null;
 

@@ -54,6 +54,9 @@ public class ConfigEntryModel {
     private final double rangeMin = 0.0;
     @Builder.Default
     private final double rangeMax = 1.0;
+    /** Number box only, no slider bar ({@code @NumberField}). */
+    @Builder.Default
+    private final boolean numberOnly = false;
 
     // COLOR
     @Builder.Default
@@ -71,9 +74,9 @@ public class ConfigEntryModel {
     @Nullable
     private final Function<Object, String> enumDescriptionResolver;
 
-    // SECTION_HEADER
+    // SECTION_HEADER, or a feature card (BOOLEAN) whose options open below it
     @Nullable
-    private final List<ConfigEntryModel> children;
+    private List<ConfigEntryModel> children;
     @Builder.Default
     private final AtomicBoolean expanded = new AtomicBoolean(false);
 
@@ -126,6 +129,12 @@ public class ConfigEntryModel {
 
     public boolean isVisible() {
         return visibilitySupplier == null || Boolean.TRUE.equals(visibilitySupplier.get());
+    }
+
+    /** Makes this entry a feature card: the given options open below it. */
+    public ConfigEntryModel attachChildren(List<ConfigEntryModel> children) {
+        this.children = List.copyOf(children);
+        return this;
     }
 
     public void toggleExpanded() {

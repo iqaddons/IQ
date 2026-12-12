@@ -1,5 +1,6 @@
 package net.iqaddons.mod.features.widgets;
 
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import lombok.extern.slf4j.Slf4j;
 import net.iqaddons.mod.config.categories.PhaseThreeConfig;
 import net.iqaddons.mod.events.impl.ActionBarReceivedEvent;
@@ -60,6 +61,7 @@ public class EatenTimerWidget extends HudWidget {
                 .showWhen(this::hasVisibleTimer);
 
         setEnabledSupplier(() -> PhaseThreeConfig.eatenTimer);
+        setConfigTarget(PhaseThreeConfig.class, "eatenTimer");
         setVisibilityCondition(() -> isTrackedPhase() || hasVisibleTimer());
         setExampleLines(HudLine.of("§b§lEaten: §e§l1.51s"));
     }
@@ -202,6 +204,7 @@ public class EatenTimerWidget extends HudWidget {
 
     private void onChatReceived(@NotNull ChatReceivedEvent event) {
         String message = event.getStrippedMessage();
+        if (KuudraChatTriggers.isPlayerChat(message)) return;
         if (isStunnedMessage(message)
                 || message.contains("Sending to server")
                 || message.contains("Starting in 4 seconds...")) {

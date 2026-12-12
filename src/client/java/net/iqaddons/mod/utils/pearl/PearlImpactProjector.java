@@ -21,14 +21,8 @@ public final class PearlImpactProjector {
     private static final double VANILLA_SPEED = 1.5;
     private static final double VANILLA_DRAG = 0.9900000095367432;
     private static final double VANILLA_GRAVITY = 0.029999999329447746;
-    private static final double LEGACY_GRAVITY_PER_TICK = -0.03;
-    private static final double LEGACY_DRAG_PER_TICK = 0.01;
     private static final double DEG_TO_RAD = Math.PI / 180.0;
     private static final double MIN_HORIZONTAL_DISTANCE = 1.0E-5;
-    private static final double THROW_SPEED_SQR = VANILLA_SPEED * VANILLA_SPEED;
-    private static final int LEGACY_ANGLE_SEARCH_STEPS = 54;
-    private static final int LEGACY_TIME_SEARCH_STEPS = 56;
-    private static final double GOLDEN_RATIO_PART = 0.6180339887498949;
     private static final double PEARL_SPAWN_SIDE_OFFSET = 0.1600000023841858;
     private static final double VALIDATION_TARGET_CENTER_Y_OFFSET = 0.5;
     private static final double CACHE_GRID = 16.0;
@@ -120,10 +114,9 @@ public final class PearlImpactProjector {
                 ? findWorldValidatedCandidate(origin, target, profile, best, level, owner)
                 : null;
         Candidate selected = validated != null ? validated : best;
-        double timerFlightTicks = timerFlightTicks(origin, target, type, selected);
 
         PearlAimSolution solution = selected.acceptable(profile) || validated != null
-                ? new PearlAimSolution(selected.direction().normalize(), timerFlightTicks)
+                ? new PearlAimSolution(selected.direction().normalize(), selected.flightTicks())
                 : null;
         putCached(key, solution);
         return solution;
@@ -136,120 +129,6 @@ public final class PearlImpactProjector {
             @Nullable Entity owner
     ) {
         return FlatPearlSolver.solve(origin, target, level, owner, true, true);
-    }
-
-    private static double timerFlightTicks(
-            @NotNull Vec3 origin,
-            @NotNull Vec3 target,
-            @NotNull PearlTrajectoryType type,
-            @NotNull Candidate selected
-    ) {
-        if (type == PearlTrajectoryType.DOUBLE_HIGH) {
-            Double legacyTicks = solveLegacyFlightTicks(origin, target, type);
-            if (legacyTicks != null) {
-                return legacyTicks;
-            }
-        }
-        return selected.flightTicks();
-    }
-
-    private static @Nullable Double solveLegacyFlightTicks(
-            @NotNull Vec3 origin,
-            @NotNull Vec3 target,
-            @NotNull PearlTrajectoryType type
-    ) {
-        Vec3 delta = target.subtract(origin);
-        double horizontalDistance = Math.sqrt((delta.x * delta.x) + (delta.z * delta.z));
-        if (horizontalDistance < 1.0E-6) {
-            return null;
-        }
-
-        Double angleTicks = solveLegacyByPitchWindow(delta, horizontalDistance, type);
-        if (angleTicks != null) {
-            return angleTicks;
-        }
-
-        return minimizeLegacySpeedError(delta, type == PearlTrajectoryType.FLAT ? 1.0E-6 : 35.0, type == PearlTrajectoryType.FLAT ? 60.0 : 120.0);
-    }
-
-    private static @Nullable Double solveLegacyByPitchWindow(
-            @NotNull Vec3 delta,
-            double horizontalDistance,
-            @NotNull PearlTrajectoryType type
-    ) {
-        double minPitch = type == PearlTrajectoryType.FLAT ? -89.0 : 45.0;
-        double maxPitch = type == PearlTrajectoryType.FLAT ? 45.0 : 89.0;
-        double bestTicks = 0.0;
-        boolean found = false;
-
-        for (int i = 0; i < LEGACY_ANGLE_SEARCH_STEPS; i++) {
-            double midPitch = (minPitch + maxPitch) * 0.5;
-            double pitchRadians = Math.toRadians(midPitch);
-            double horizontalVelocity = VANILLA_SPEED * Math.cos(pitchRadians);
-            if (horizontalVelocity <= 1.0E-6) {
-                minPitch = midPitch;
-                continue;
-            }
-
-            double flightTicks = horizontalDistance / horizontalVelocity;
-            double solvedY = estimateLegacyHeightAtTime(VANILLA_SPEED * Math.sin(pitchRadians), flightTicks);
-            if (solvedY < delta.y) {
-                minPitch = midPitch;
-            } else {
-                maxPitch = midPitch;
-                bestTicks = flightTicks;
-                found = true;
-            }
-        }
-
-        return found ? bestTicks : null;
-    }
-
-    private static double estimateLegacyHeightAtTime(double verticalVelocity, double ticks) {
-        double retained = 1.0 - Math.exp(-LEGACY_DRAG_PER_TICK * ticks);
-        double launchLift = retained * verticalVelocity / LEGACY_DRAG_PER_TICK;
-        double gravityLoss = LEGACY_GRAVITY_PER_TICK * ticks / LEGACY_DRAG_PER_TICK;
-        return launchLift + gravityLoss;
-    }
-
-    private static double minimizeLegacySpeedError(@NotNull Vec3 delta, double minTicks, double maxTicks) {
-        double low = minTicks;
-        double high = maxTicks;
-        double left = high - ((high - low) * GOLDEN_RATIO_PART);
-        double right = low + ((high - low) * GOLDEN_RATIO_PART);
-        double leftError = legacySpeedError(delta, left);
-        double rightError = legacySpeedError(delta, right);
-
-        for (int i = 0; i < LEGACY_TIME_SEARCH_STEPS; i++) {
-            if (leftError < rightError) {
-                high = right;
-                right = left;
-                rightError = leftError;
-                left = high - ((high - low) * GOLDEN_RATIO_PART);
-                leftError = legacySpeedError(delta, left);
-            } else {
-                low = left;
-                left = right;
-                leftError = rightError;
-                right = low + ((high - low) * GOLDEN_RATIO_PART);
-                rightError = legacySpeedError(delta, right);
-            }
-        }
-
-        return (low + high) * 0.5;
-    }
-
-    private static double legacySpeedError(@NotNull Vec3 delta, double ticks) {
-        return Math.abs(legacyVelocityForTime(delta, ticks).lengthSqr() - THROW_SPEED_SQR);
-    }
-
-    private static @NotNull Vec3 legacyVelocityForTime(@NotNull Vec3 delta, double ticks) {
-        double retained = -Math.expm1(-LEGACY_DRAG_PER_TICK * ticks);
-        Vec3 dragScaledDelta = delta.scale(LEGACY_DRAG_PER_TICK);
-        Vec3 gravityTerm = new Vec3(0.0, LEGACY_GRAVITY_PER_TICK * ticks, 0.0);
-        Vec3 numerator = dragScaledDelta.subtract(gravityTerm);
-        Vec3 compensatedGravity = new Vec3(0.0, LEGACY_GRAVITY_PER_TICK / LEGACY_DRAG_PER_TICK, 0.0);
-        return numerator.scale(1.0 / retained).add(compensatedGravity);
     }
 
     private static void putCached(@NotNull CacheKey key, @Nullable PearlAimSolution solution) {

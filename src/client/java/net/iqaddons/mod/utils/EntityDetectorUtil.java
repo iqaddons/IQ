@@ -80,9 +80,12 @@ public class EntityDetectorUtil {
     }
 
     public static @NotNull List<Giant> getSupplyCarriers() {
-        return getEntitiesOfType(Giant.class, giant ->
-                giant.getY() < 67.0 && isHoldingSkull(giant)
-        );
+        return getEntitiesOfType(Giant.class, EntityDetectorUtil::isSupplyCarrier);
+    }
+
+    /** A giant that carries a Kuudra supply crate (the crate is the skull in its hand). */
+    public static boolean isSupplyCarrier(@NotNull Giant giant) {
+        return giant.getY() < 67.0 && isHoldingSkull(giant);
     }
 
     public static @NotNull List<ArmorStand> getArmorStandsByName(@NotNull String nameContains) {

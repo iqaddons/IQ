@@ -8,6 +8,7 @@ import org.jetbrains.annotations.NotNull;
 public record EntitySpawnPacketEvent(
         int entityId,
         @NotNull EntityType<?> entityType,
-        @NotNull Vec3 position
+        @NotNull Vec3 position,
+        @NotNull Vec3 movement
 ) implements Event {
 }

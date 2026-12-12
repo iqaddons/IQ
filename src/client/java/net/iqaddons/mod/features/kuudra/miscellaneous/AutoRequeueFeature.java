@@ -18,6 +18,12 @@ import java.util.regex.Pattern;
 public class AutoRequeueFeature extends Feature {
 
     private static final int MIN_SAFE_REQUEUE_DELAY_TICKS = 1;
+    /**
+     * A run only "starts" on Elle's supplies line, so a !dt typed right after joining the instance
+     * (or during the requeue transfer) arrives before the run-start phase change. A DT this recent
+     * at run start belongs to the run that is starting and must not be cleared.
+     */
+    private static final long DT_CARRY_OVER_MS = 90_000L;
 
     private static final Pattern PARTY_DT_PATTERN = Pattern.compile(
             "^(?:Party >\\s*)?(?:\\[[^]]+]\\s*)?(?:\\[[^]]+]\\s*)?([A-Za-z0-9_]+):\\s*[!.]dt(?:\\s+(.*))?$",
@@ -27,6 +33,7 @@ public class AutoRequeueFeature extends Feature {
     private int pendingRequeueTicks = -1;
     private boolean downtimeRequested = false;
     private String downtimeReason;
+    private long downtimeRequestedAtMillis = -1L;
     private boolean waitingForRequeueResponse = false;
 
     public AutoRequeueFeature() {
@@ -107,6 +114,7 @@ public class AutoRequeueFeature extends Feature {
         String reason = matcher.group(2);
 
         downtimeRequested = true;
+        downtimeRequestedAtMillis = System.currentTimeMillis();
         downtimeReason = reason != null && !reason.isBlank()
                 ? reason.trim()
                 : "No reason provided";
@@ -124,8 +132,12 @@ public class AutoRequeueFeature extends Feature {
 
     private void onPhaseChange(@NotNull KuudraPhaseChangeEvent event) {
         if (event.isEnteringKuudra()) {
-            downtimeRequested = false;
-            downtimeReason = null;
+            // Only drop a stale DT (e.g. left over from a run that ended by disconnect). A recent one was
+            // typed for the run that is starting now and is consumed in onRunEnd.
+            if (downtimeRequested && System.currentTimeMillis() - downtimeRequestedAtMillis > DT_CARRY_OVER_MS) {
+                log.debug("Clearing stale DT request on run start");
+                clearDowntime();
+            }
             pendingRequeueTicks = -1;
             waitingForRequeueResponse = false;
             return;
@@ -164,6 +176,8 @@ public class AutoRequeueFeature extends Feature {
             MessageUtil.showTitle("§c§lREQUEUE CANCELLED", "§eDT Detected", 5, 45, 10);
             pendingRequeueTicks = -1;
             waitingForRequeueResponse = false;
+            // DT consumed by this run end; the next run starts clean.
+            clearDowntime();
             return;
         }
 
@@ -201,11 +215,16 @@ public class AutoRequeueFeature extends Feature {
         return true;
     }
 
+    private void clearDowntime() {
+        downtimeRequested = false;
+        downtimeReason = null;
+        downtimeRequestedAtMillis = -1L;
+    }
+
     @Override
     protected void onDeactivate() {
         pendingRequeueTicks = -1;
-        downtimeRequested = false;
-        downtimeReason = null;
+        clearDowntime();
         waitingForRequeueResponse = false;
     }
 }

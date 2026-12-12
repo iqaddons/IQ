@@ -3,6 +3,7 @@ package net.iqaddons.mod.features.kuudra.tracker;
 import lombok.extern.slf4j.Slf4j;
 import net.iqaddons.mod.config.categories.KuudraGeneralConfig;
 import net.iqaddons.mod.events.impl.ClientTickEvent;
+import net.iqaddons.mod.events.impl.ScreenClickEvent;
 import net.iqaddons.mod.events.impl.skyblock.KuudraChestOpenEvent;
 import net.iqaddons.mod.events.impl.skyblock.KuudraRunEndEvent;
 import net.iqaddons.mod.features.Feature;
@@ -18,6 +19,7 @@ public class ChestCounterTrackerFeature extends Feature {
     public static boolean overlayVisible;
 
     private final ChestCounterManager manager = ChestCounterManager.get();
+    private final CroesusChestSync croesusChestSync = new CroesusChestSync(manager);
 
     private long lastRunTimestamp;
 
@@ -32,6 +34,7 @@ public class ChestCounterTrackerFeature extends Feature {
         subscribe(KuudraRunEndEvent.class, this::onRunEnd);
         subscribe(ClientTickEvent.class, this::onTick);
         subscribe(KuudraChestOpenEvent.class, this::onChestOpen);
+        subscribe(ScreenClickEvent.class, event -> croesusChestSync.onClick(event.getScreen()));
         resetState();
     }
 
@@ -40,6 +43,7 @@ public class ChestCounterTrackerFeature extends Feature {
             return;
         }
 
+        croesusChestSync.invalidate();
         int current = manager.increment();
         lastRunTimestamp = System.currentTimeMillis();
         overlayVisible = true;
@@ -65,11 +69,16 @@ public class ChestCounterTrackerFeature extends Feature {
     }
 
     private void onChestOpen(@NotNull KuudraChestOpenEvent event) {
+        croesusChestSync.invalidate();
         int remaining = manager.decrement();
         MessageUtil.INFO.sendMessage("§fChest tracker: §e" + remaining + "§8/" + ChestCounterManager.MAX_CHESTS);
     }
 
     private void onTick(@NotNull ClientTickEvent event) {
+        if (KuudraGeneralConfig.ChestCounterConfig.chestCounterSmartTracking && event.isInGame()) {
+            croesusChestSync.onTick(mc.gui.screen(), event.tickCount());
+        }
+
         if (!overlayVisible || !event.isNthTick(10)) {
             return;
         }

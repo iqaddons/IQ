@@ -1,5 +1,6 @@
 package net.iqaddons.mod.features.widgets;
 
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import lombok.extern.slf4j.Slf4j;
 import net.iqaddons.mod.config.categories.KuudraGeneralConfig;
 import net.iqaddons.mod.events.impl.ChatReceivedEvent;
@@ -78,6 +79,7 @@ public class CustomSplitsWidget extends HudWidget {
         paceLine = HudLine.of("§7Pace: §f0.00s");
 
         setEnabledSupplier(() -> KuudraGeneralConfig.customSplits);
+        setConfigTarget(KuudraGeneralConfig.class, "customSplits");
         setVisibilityCondition(() -> {
             var phase = stateManager.phase();
             boolean inTrackedPhases = KuudraPhase.isOneOf(
@@ -269,6 +271,7 @@ public class CustomSplitsWidget extends HudWidget {
     }
 
     private boolean isInstanceTransferMessage(@NotNull String message) {
+        if (KuudraChatTriggers.isPlayerChat(message)) return false;
         return message.contains("Sending to server")
                 || (message.contains("Starting in ") && message.contains(" seconds"));
     }

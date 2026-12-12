@@ -14,8 +14,7 @@ import java.awt.*;
 )
 public class PhaseOneConfig {
 
-    @ConfigOption.Separator("Supply Widgets")
-
+    @ConfigOption.Separator("Overlays")
     @ConfigEntry(
             id = "supplyTimers",
             translation = "Supply Times"
@@ -37,8 +36,7 @@ public class PhaseOneConfig {
     @Comment("Replace the default supply title with a movable widget")
     public static boolean supplyProgressDisplay = true;
 
-
-    @ConfigOption.Separator("Pearl Waypoints")
+    @ConfigOption.Separator("Waypoints")
     @ConfigEntry(
             id = "pearlWaypoints",
             translation = "Pearl Waypoints"
@@ -52,6 +50,106 @@ public class PhaseOneConfig {
     )
     @Comment("Customize rendering, timing, and helper behavior for Pearl Waypoints")
     public static final PearlWaypointsConfig pearlWaypointsConfig = new PearlWaypointsConfig();
+
+    @ConfigEntry(
+            id = "supplyWaypoints",
+            translation = "Supply Waypoints"
+    )
+    @Comment("Show waypoints at supply locations")
+    public static boolean supplyWaypoints = true;
+
+    @ConfigEntry(
+            id = "supplyWaypointsConfig",
+            translation = "Supply Waypoints Config"
+    )
+    @Comment("Customize rendering and helper behavior for Supply Waypoints")
+    public static final SupplyWaypointsConfig supplyWaypointsConfig = new SupplyWaypointsConfig();
+
+    @ConfigEntry(
+            id = "etherwarpWaypoints",
+            translation = "Etherwarp Waypoints"
+    )
+    @Comment("Show dynamic etherwarp target waypoints during Supplies based on your current pre spot")
+    public static boolean etherwarpWaypoints = true;
+
+    @ConfigEntry(
+            id = "etherwarpWaypointsConfig",
+            translation = "Etherwarp Waypoints Config"
+    )
+    @Comment("Customize Supplies etherwarp targets in the Kuudra Waypoints editor")
+    public static final EtherwarpWaypointsConfig etherwarpWaypointsConfig = new EtherwarpWaypointsConfig();
+
+    @ConfigEntry(
+            id = "pileWaypoints",
+            translation = "Pile Waypoints"
+    )
+    @Comment("Show waypoints at crate pile locations")
+    public static boolean pileWaypoints = true;
+
+    @ConfigEntry(
+            id = "pileWaypointsConfig",
+            translation = "Pile Waypoints Config"
+    )
+    @Comment("Customize labels and colors for Pile Waypoints")
+    public static final PileWaypointsConfig pileWaypointsConfig = new PileWaypointsConfig();
+
+    @ConfigOption.Separator("Alerts")
+    @ConfigEntry(
+            id = "cratePriority",
+            translation = "Crate Priority (P2)"
+    )
+    @Comment("Alerts you where to go after picking up your first supply\nPriority can be edited in crate_priority.json config")
+    public static boolean cratePriority = true;
+
+    @ConfigEntry(
+            id = "cratePriorityConfig",
+            translation = "Crate Priority Config"
+    )
+    @Comment("Customize title color, duration, animation, and sound for Crate Priority")
+    public static final CratePriorityConfig cratePriorityConfig = new CratePriorityConfig();
+
+    @ConfigEntry(
+            id = "supplyGiantHitboxAlert",
+            translation = "Supply Giant Hitbox Alert"
+    )
+    @Comment("Highlights giant hitboxes while you are picking up supplies and alerts you when a double pearl is needed")
+    public static boolean supplyGiantHitboxAlert = true;
+
+    @ConfigEntry(
+            id = "supplyGiantHitboxConfig",
+            translation = "Supply Giant Hitbox Config"
+    )
+    @Comment("Customize the title, style and nearby range for Supply Giant Hitbox Alert")
+    public static final SupplyGiantHitboxConfig supplyGiantHitboxConfig = new SupplyGiantHitboxConfig();
+
+    @ConfigOption.Separator("Party Chat")
+    @ConfigEntry(
+            id = "supplyPlacementEfficiency",
+            translation = "Supply Placement Efficiency"
+    )
+    @Comment("Send a party chat message with your supply placement time and a dynamic rating")
+    public static boolean supplyPlacementEfficiency = false;
+
+    @ConfigEntry(
+            id = "supplyRecoverMessage",
+            translation = "Custom Supply Recover Message"
+    )
+    @Comment("Send a custom message when recover a supply")
+    public static boolean supplyRecoverMessage = true;
+
+    @ConfigEntry(
+            id = "noPreAlert",
+            translation = "Send No Pre Alert"
+    )
+    @Comment("Send a party chat message if you don't have a pre")
+    public static boolean noPreAlert = true;
+
+    @ConfigEntry(
+            id = "secondSupplyAlert",
+            translation = "Second Supply Alert"
+    )
+    @Comment("Announce the position of the second supply in chat")
+    public static boolean secondSupplyAlert = true;
 
     @ConfigObject
     public static class PearlWaypointsConfig {
@@ -161,54 +259,6 @@ public class PhaseOneConfig {
 
     }
 
-
-    @ConfigOption.Separator("Crate Priority")
-
-    @ConfigEntry(
-            id = "cratePriority",
-            translation = "Crate Priority (P2)"
-    )
-    @Comment("Alerts you where to go after picking up your first supply. \nPriority can be edited in crate_priority.json config")
-    public static boolean cratePriority = true;
-
-    @ConfigEntry(
-            id = "cratePriorityConfig",
-            translation = "Crate Priority Config"
-    )
-    @Comment("Customize title color, duration, animation, and sound for Crate Priority")
-    public static final CratePriorityConfig cratePriorityConfig = new CratePriorityConfig();
-
-    @ConfigOption.Separator("Supply Waypoints")
-    @ConfigEntry(
-            id = "supplyWaypoints",
-            translation = "Supply Waypoints"
-    )
-    @Comment("Show waypoints at supply locations")
-    public static boolean supplyWaypoints = true;
-
-    @ConfigEntry(
-            id = "supplyWaypointsConfig",
-            translation = "Supply Waypoints Config"
-    )
-    @Comment("Customize rendering and helper behavior for Supply Waypoints")
-    public static final SupplyWaypointsConfig supplyWaypointsConfig = new SupplyWaypointsConfig();
-
-    @ConfigOption.Separator("Etherwarp Waypoints")
-
-    @ConfigEntry(
-            id = "etherwarpWaypoints",
-            translation = "Etherwarp Waypoints"
-    )
-    @Comment("Show dynamic etherwarp target waypoints during Supplies based on your current pre spot")
-    public static boolean etherwarpWaypoints = true;
-
-    @ConfigEntry(
-            id = "etherwarpWaypointsConfig",
-            translation = "Etherwarp Waypoints Config"
-    )
-    @Comment("Customize Supplies etherwarp targets in the Kuudra Waypoints editor")
-    public static final EtherwarpWaypointsConfig etherwarpWaypointsConfig = new EtherwarpWaypointsConfig();
-
     @ConfigObject
     public static class EtherwarpWaypointsConfig {
         @ConfigButton(title = "Edit Waypoints", text = "OPEN")
@@ -221,13 +271,19 @@ public class PhaseOneConfig {
 
         @ConfigEntry(id = "etherwarpWaypointRenderStyle", translation = "Render Style")
         @ConfigOption.Select
-        @Comment("Choose how Supplies etherwarp waypoints are rendered. TOP draws a thin outline on the top face of the target block.")
+        @Comment("Choose how Supplies etherwarp waypoints are rendered. TOP draws a thin outline on the top face of the target block")
         public static EtherwarpWaypointRenderStyle etherwarpWaypointRenderStyle = EtherwarpWaypointRenderStyle.TOP;
 
         @ConfigEntry(id = "etherwarpWaypointColor", translation = "Waypoint Color")
         @ConfigOption.Color(alpha = true)
         @Comment("Default color used by Supplies etherwarp waypoints when Dynamic Render is not selecting a target")
         public static int etherwarpWaypointColor = new Color(0, 255, 255, 180).getRGB();
+
+        @ConfigEntry(id = "etherwarpWaypointSize", translation = "Waypoint Size")
+        @ConfigOption.Range(min = -10, max = 10)
+        @ConfigOption.Slider
+        @Comment("Adjust Supplies etherwarp waypoint size. Each step changes the size by 5% (-10 = 50%, 10 = 150%)")
+        public static int etherwarpWaypointSize = 0;
 
         @ConfigEntry(id = "etherwarpWaypointText", translation = "Waypoint Text")
         @Comment("Show the waypoint label above Supplies etherwarp waypoints")
@@ -268,66 +324,27 @@ public class PhaseOneConfig {
         public static boolean etherwarpWaypointTracer = false;
     }
 
-    @ConfigOption.Separator("Pile Waypoints")
+    @ConfigObject
+    public static class SupplyGiantHitboxConfig {
+        @ConfigEntry(id = "supplyGiantHitboxTitle", translation = "Double Pearl Title")
+        @Comment("Show the \"Possible/Need Double Pearl\" subtitle (and sound) while collecting inside a giant hitbox")
+        public static boolean supplyGiantHitboxTitle = true;
 
-    @ConfigEntry(
-            id = "pileWaypoints",
-            translation = "Pile Waypoints"
-    )
-    @Comment("Show waypoints at crate pile locations")
-    public static boolean pileWaypoints = true;
+        @ConfigEntry(id = "supplyGiantHitboxStyle", translation = "Supply Giant Hitbox Style")
+        @ConfigOption.Select
+        @Comment("Choose how the giant hitbox highlight is rendered")
+        public static WorldRenderUtils.RenderStyle supplyGiantHitboxStyle = WorldRenderUtils.RenderStyle.BOTH;
 
-    @ConfigEntry(
-            id = "pileWaypointsConfig",
-            translation = "Pile Waypoints Config"
-    )
-    @Comment("Customize labels and colors for Pile Waypoints")
-    public static final PileWaypointsConfig pileWaypointsConfig = new PileWaypointsConfig();
+        @ConfigEntry(id = "supplyGiantHitboxAlwaysNearby", translation = "Always Show Nearby Giant Hitboxes")
+        @Comment("Always show supply giant hitboxes within the range below, even when you are not inside one")
+        public static boolean supplyGiantHitboxAlwaysNearby = false;
 
-    @ConfigOption.Separator("Supply Alerts")
-
-    @ConfigEntry(
-            id = "supplyPlacementEfficiency",
-            translation = "Supply Placement Efficiency"
-    )
-    @Comment("Send a party chat message with your supply placement time and a dynamic rating")
-    public static boolean supplyPlacementEfficiency = false;
-
-    @ConfigEntry(
-            id = "supplyRecoverMessage",
-            translation = "Custom Supply Recover Message"
-    )
-    @Comment("Send a custom message when recover a supply")
-    public static boolean supplyRecoverMessage = true;
-
-    @ConfigEntry(
-            id = "noPreAlert",
-            translation = "Send No Pre Alert"
-    )
-    @Comment("Send a party chat message if you don't have a pre")
-    public static boolean noPreAlert = true;
-
-    @ConfigEntry(
-            id = "secondSupplyAlert",
-            translation = "Second Supply Alert"
-    )
-    @Comment("Announce the position of the second supply in chat")
-    public static boolean secondSupplyAlert = true;
-
-    @ConfigEntry(
-            id = "supplyGiantHitboxAlert",
-            translation = "Supply Giant Hitbox Alert"
-    )
-    @Comment("Highlight supply giants on contact; while collecting, keep Possible Double Pearl for body overlap or Need Double Pearl for eyes inside until you leave")
-    public static boolean supplyGiantHitboxAlert = true;
-
-    @ConfigEntry(
-            id = "supplyGiantHitboxStyle",
-            translation = "Supply Giant Hitbox Style"
-    )
-    @ConfigOption.Select
-    @Comment("Choose how the giant hitbox highlight is rendered")
-    public static WorldRenderUtils.RenderStyle supplyGiantHitboxStyle = WorldRenderUtils.RenderStyle.BOTH;
+        @ConfigEntry(id = "supplyGiantHitboxNearbyRange", translation = "Nearby Giant Hitbox Range")
+        @ConfigOption.Range(min = 1, max = 5)
+        @ConfigOption.Slider
+        @Comment("Max distance in blocks from you to a giant hitbox for it to always be shown")
+        public static int supplyGiantHitboxNearbyRange = 5;
+    }
 
     @ConfigObject
     public static class SupplyTimesConfig {
@@ -343,6 +360,10 @@ public class PhaseOneConfig {
         @ConfigEntry(id = "supplyTimerCountdownWidget", translation = "Countdown Widget")
         @Comment("Transform the countdown text into a movable HUD widget")
         public static boolean countdownWidget = false;
+
+        @ConfigEntry(id = "supplyTimesPlacementDelay", translation = "Show Placement Delay")
+        @Comment("Show each player's \"Supply placed\" delay next to their time, colored by rating. Shows (?) when no message was sent")
+        public static boolean placementDelay = false;
     }
 
     @ConfigObject
@@ -370,6 +391,11 @@ public class PhaseOneConfig {
 
     @ConfigObject
     public static class SupplyWaypointsConfig {
+        @ConfigEntry(id = "supplyWaypointRenderStyle", translation = "Render Style")
+        @ConfigOption.Select
+        @Comment("Choose how the supply waypoint and interaction box are rendered")
+        public static SupplyWaypointRenderStyle supplyWaypointRenderStyle = SupplyWaypointRenderStyle.SOLID;
+
         @ConfigEntry(id = "supplyWaypointColor", translation = "Supply Waypoint Color")
         @ConfigOption.Color(alpha = true)
         @Comment("Color used for the main supply marker")
@@ -380,6 +406,14 @@ public class PhaseOneConfig {
         @ConfigOption.Slider
         @Comment("Size of the main supply hitbox")
         public static float supplyWaypointBoxSize = 1.0f;
+
+        @ConfigEntry(id = "hideSupplyCrate", translation = "Hide Supply Crate")
+        @Comment("Hide the vanilla supply crate model so only the waypoint is shown")
+        public static boolean hideSupplyCrate = false;
+
+        @ConfigEntry(id = "hideSupplyNametags", translation = "Hide Supply Nametags")
+        @Comment("Hide the vanilla \"CLICK TO PICK UP\", \"SUPPLIES\" and \"HOOK CLOSER\" nametags above supplies")
+        public static boolean hideSupplyNametags = true;
 
         @ConfigEntry(id = "supplyHitBox", translation = "Interaction Box")
         @Comment("Show the pickup interaction box")
@@ -442,7 +476,7 @@ public class PhaseOneConfig {
 
         @ConfigEntry(id = "placeAreaHitbox", translation = "Place Area Hitbox (Experimental)")
         @Comment("Render the server supply placement area on the floor around each pile")
-        public static boolean placeAreaHitbox = false;
+        public static boolean placeAreaHitbox = true;
 
         @ConfigEntry(id = "placeAreaHitboxThroughWalls", translation = "Place Area Hitbox Through Walls")
         @Comment("Render the supply placement area through blocks")
@@ -490,6 +524,15 @@ public class PhaseOneConfig {
     public enum EtherwarpWaypointTextPosition {
         ABOVE,
         BELOW
+    }
+
+    public enum SupplyWaypointRenderStyle {
+        SOLID,
+        OUTLINE;
+
+        public WorldRenderUtils.RenderStyle toRenderStyle() {
+            return this == OUTLINE ? WorldRenderUtils.RenderStyle.OUTLINE : WorldRenderUtils.RenderStyle.BOTH;
+        }
     }
 
     public enum CratePriorityAnimation {

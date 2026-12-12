@@ -76,34 +76,52 @@ public final class SupplyStateManager {
         return false;
     }
 
+    private static final double PRE_CHECK_RADIUS = 18.0;
+
     public boolean hasPreSupply() {
         if (detectedPreSpot == null) return false;
 
         Vec3 preLoc = detectedPreSpot.getLocation();
-        double radius = 18.0;
-
         for (SupplyPosition supply : activeSupplies) {
-            if (supply.isNear(preLoc, radius)) {
+            if (supply.isNear(preLoc, PRE_CHECK_RADIUS)) {
                 return true;
             }
         }
         return false;
     }
 
+    /**
+     * Checks whether the secondary spot (e.g. X Cannon) has its own supply.
+     * <p>
+     * The pre and secondary check circles overlap (X and X Cannon are only ~26 blocks apart), so a
+     * pre supply that spawns on the side facing the secondary spot can sit inside both circles. One
+     * crate can never be two supplies: a supply inside the pre circle only counts for the secondary
+     * spot when another supply is left to cover the pre spot.
+     */
     public @Nullable Boolean hasSecondarySupply() {
         if (detectedPreSpot == null || !detectedPreSpot.hasSecondaryLocation()) {
             return null;
         }
 
+        Vec3 preLoc = detectedPreSpot.getLocation();
         Vec3 secondaryLoc = detectedPreSpot.getSecondaryLocation();
-        double radius = detectedPreSpot.getSecondaryCheckRadius();
+        double secondaryRadius = detectedPreSpot.getSecondaryCheckRadius();
 
+        int preCandidates = 0;
+        boolean secondaryCandidateInsidePre = false;
         for (SupplyPosition supply : activeSupplies) {
-            if (supply.isNear(secondaryLoc, radius)) {
-                return true;
-            }
+            boolean nearPre = supply.isNear(preLoc, PRE_CHECK_RADIUS);
+            boolean nearSecondary = supply.isNear(secondaryLoc, secondaryRadius);
+            if (nearPre) preCandidates++;
+            if (!nearSecondary) continue;
+
+            // Only near the secondary spot: it cannot be the pre supply.
+            if (!nearPre) return true;
+            secondaryCandidateInsidePre = true;
         }
-        return false;
+
+        // A supply shared by both circles counts for the secondary spot only if another one covers the pre.
+        return secondaryCandidateInsidePre && preCandidates >= 2;
     }
 
     public @Nullable SupplyPosition findSupplyNear(@NotNull Vec3 location, double radius) {

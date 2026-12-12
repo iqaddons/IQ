@@ -41,6 +41,10 @@ public final class KuudraWaypointEditorStore {
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final String WAYPOINT_PRESET_PREFIX = "IQW1:";
+    /** Set on a default pearl waypoint whose delay the user changed, so Update Waypoints keeps it. */
+    private static final String CUSTOM_DELAY_KEY = "customDelay";
+    /** Set on a default pearl waypoint whose size the user changed, so Update Waypoints keeps it. */
+    private static final String CUSTOM_SIZE_KEY = "customSize";
 
     private JsonObject pearlRoot = new JsonObject();
     private JsonObject etherRoot = new JsonObject();
@@ -528,6 +532,7 @@ public final class KuudraWaypointEditorStore {
     public void setPearlSize(@NotNull Item item, double value) {
         if (item.source != Source.PEARL) return;
         item.object.addProperty("size", Math.clamp(value, 0.05, 3.0));
+        if (!isCustomPearlWaypointObject(item.object)) item.object.addProperty(CUSTOM_SIZE_KEY, true);
         saveAll();
     }
 
@@ -538,6 +543,7 @@ public final class KuudraWaypointEditorStore {
     public void setPearlDelay(@NotNull Item item, double value) {
         if (item.source != Source.PEARL) return;
         item.object.addProperty("landingOffsetTicks", Math.clamp(value, -100.0, 100.0));
+        if (!isCustomPearlWaypointObject(item.object)) item.object.addProperty(CUSTOM_DELAY_KEY, true);
         saveAll();
     }
 
@@ -957,7 +963,16 @@ public final class KuudraWaypointEditorStore {
             if (!mergedElement.isJsonObject()) continue;
             JsonObject mergedWaypoint = mergedElement.getAsJsonObject();
             JsonObject currentWaypoint = findPearlWaypointByDefaultIdentity(currentArea, mergedWaypoint);
-            if (currentWaypoint != null) copyPropertyIfPresent(currentWaypoint, mergedWaypoint, "enabled");
+            if (currentWaypoint == null) continue;
+            copyPropertyIfPresent(currentWaypoint, mergedWaypoint, "enabled");
+            if (currentWaypoint.has(CUSTOM_DELAY_KEY)) {
+                copyPropertyIfPresent(currentWaypoint, mergedWaypoint, "landingOffsetTicks");
+                mergedWaypoint.addProperty(CUSTOM_DELAY_KEY, true);
+            }
+            if (currentWaypoint.has(CUSTOM_SIZE_KEY)) {
+                copyPropertyIfPresent(currentWaypoint, mergedWaypoint, "size");
+                mergedWaypoint.addProperty(CUSTOM_SIZE_KEY, true);
+            }
         }
     }
 

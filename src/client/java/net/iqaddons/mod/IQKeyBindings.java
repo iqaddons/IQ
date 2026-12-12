@@ -2,6 +2,7 @@ package net.iqaddons.mod;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import lombok.Getter;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.iqaddons.mod.config.Configuration;
@@ -43,40 +44,40 @@ public class IQKeyBindings {
     private static KeyMapping loadoutsPreviousPageKey;
 
     public static void register() {
-        openConfigKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        openConfigKey = IQKeyBindingStore.track(KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.iq.open-config",
                 InputConstants.Type.KEYBOARD,
                 InputConstants.KEY_K,
                 IQ_CATEGORY
-        ));
+        )));
 
-        advanceCroesusPageKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        advanceCroesusPageKey = IQKeyBindingStore.track(KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.iq.advance-croesus-page",
                 InputConstants.Type.KEYBOARD,
                 InputConstants.KEY_RIGHT,
                 IQ_CATEGORY
-        ));
+        )));
 
-        goBackCroesusPageKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        goBackCroesusPageKey = IQKeyBindingStore.track(KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.iq.go-back-croesus-page",
                 InputConstants.Type.KEYBOARD,
                 InputConstants.KEY_LEFT,
                 IQ_CATEGORY
-        ));
+        )));
 
-        openWardrobeKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        openWardrobeKey = IQKeyBindingStore.track(KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.iq.open-wardrobe",
                 InputConstants.Type.KEYBOARD,
                 InputConstants.UNKNOWN.getValue(),
                 IQ_CATEGORY
-        ));
+        )));
 
-        openLoadoutsKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        openLoadoutsKey = IQKeyBindingStore.track(KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.iq.open-loadouts",
                 InputConstants.Type.KEYBOARD,
                 InputConstants.UNKNOWN.getValue(),
                 IQ_CATEGORY
-        ));
+        )));
 
         wardrobeSlotKeys = List.of(
                 registerWardrobeSlotKey(1, InputConstants.KEY_1),
@@ -105,19 +106,22 @@ public class IQKeyBindings {
                 registerLoadoutsSlotKey(12, InputConstants.KEY_EQUALS)
         );
 
-        loadoutsNextPageKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        loadoutsNextPageKey = IQKeyBindingStore.track(KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.iq.loadouts-next-page",
                 InputConstants.Type.KEYBOARD,
                 InputConstants.KEY_D,
                 IQ_CATEGORY
-        ));
+        )));
 
-        loadoutsPreviousPageKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        loadoutsPreviousPageKey = IQKeyBindingStore.track(KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.iq.loadouts-previous-page",
                 InputConstants.Type.KEYBOARD,
                 InputConstants.KEY_A,
                 IQ_CATEGORY
-        ));
+        )));
+        // options.txt loses IQ keys whenever the game runs without IQ; restore them from our own file.
+        ClientLifecycleEvents.CLIENT_STARTED.register(IQKeyBindingStore::restore);
+
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             while (openConfigKey.consumeClick()) {
@@ -166,20 +170,20 @@ public class IQKeyBindings {
     }
 
     private static @NotNull KeyMapping registerWardrobeSlotKey(int slotNumber, int defaultKeyCode) {
-        return KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        return IQKeyBindingStore.track(KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.iq.wardrobe-slot-" + slotNumber,
                 InputConstants.Type.KEYBOARD,
                 defaultKeyCode,
                 IQ_CATEGORY
-        ));
+        )));
     }
 
     private static @NotNull KeyMapping registerLoadoutsSlotKey(int slotNumber, int defaultKeyCode) {
-        return KeyMappingHelper.registerKeyMapping(new KeyMapping(
+        return IQKeyBindingStore.track(KeyMappingHelper.registerKeyMapping(new KeyMapping(
                 "key.iq.loadouts-slot-" + slotNumber,
                 InputConstants.Type.KEYBOARD,
                 defaultKeyCode,
                 IQ_CATEGORY
-        ));
+        )));
     }
 }

@@ -48,7 +48,30 @@ public final class ScoreboardUtils {
                 .findFirst();
     }
 
+    private static final long AREA_CACHE_TTL_NANOS = 50_000_000L;
+
+    private record CachedArea(Object level, long computedAt, String area) {}
+
+    private static volatile CachedArea cachedArea;
+
+    /**
+     * Area line of the sidebar. HUD visibility checks ask for it several times per frame, and each
+     * lookup rebuilds every scoreboard line, so the result is reused for one game tick.
+     */
     public static @NotNull String getArea() {
+        Object level = MC.level;
+        long now = System.nanoTime();
+        CachedArea cached = cachedArea;
+        if (cached != null && cached.level() == level && now - cached.computedAt() < AREA_CACHE_TTL_NANOS) {
+            return cached.area();
+        }
+
+        String area = computeArea();
+        cachedArea = new CachedArea(level, now, area);
+        return area;
+    }
+
+    private static @NotNull String computeArea() {
         return findLine("⏣")
                 .or(() -> findLine("ф"))
                 .or(ScoreboardUtils::findAreaLineByText)

@@ -11,6 +11,7 @@ import net.iqaddons.mod.hud.element.HudWidget;
 import net.iqaddons.mod.hud.element.HudAnchor;
 import net.iqaddons.mod.nanovg.IqNanoVgRenderable;
 import net.iqaddons.mod.nanovg.rendering.renderer.Renderer2D;
+import net.iqaddons.mod.screen.IQConfigScreen;
 import net.iqaddons.mod.screen.nano.IqNanoGlobalConfigScreen;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -22,6 +23,7 @@ import org.jetbrains.annotations.Nullable;
 import com.mojang.blaze3d.platform.InputConstants;
 
 import java.awt.*;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -139,6 +141,7 @@ public class HudEditScreen extends Screen implements IqNanoVgRenderable {
 
         List<HelpLine> helpLines = List.of(
                 new HelpLine("Mouse", "Drag to move widget"),
+                new HelpLine("Config", "[Right-click] Open widget settings"),
                 new HelpLine("Scale", "Scroll / + / -"),
                 new HelpLine("Position", "Arrow keys (Shift x5)"),
                 new HelpLine("Toggles", "[G] Grid | [S] Snap | [Y] Guides | [A] Align"),
@@ -248,7 +251,30 @@ public class HudEditScreen extends Screen implements IqNanoVgRenderable {
             return true;
         }
 
+        if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
+            HudElement target = findElementAt(click.x(), click.y());
+            if (target instanceof HudWidget widget) {
+                openWidgetConfig(widget);
+                return true;
+            }
+        }
+
         return super.mouseClicked(click, doubled);
+    }
+
+    private void openWidgetConfig(@NotNull HudWidget widget) {
+        if (minecraft == null) return;
+
+        setDragging(false);
+        clearSelection();
+        HudManager.get().saveConfig();
+
+        Field field = widget.getConfigField();
+        Screen config = field != null
+                ? IQConfigScreen.atField(this, field)
+                : new IQConfigScreen(this);
+        log.debug("Opening config for widget {} (field: {})", widget.getId(), field != null ? field.getName() : "none");
+        minecraft.gui.setScreen(config);
     }
 
     private void renderHudStyleButton(@NotNull GuiGraphicsExtractor context, double mouseX, double mouseY) {

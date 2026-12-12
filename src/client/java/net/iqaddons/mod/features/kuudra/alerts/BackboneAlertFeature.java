@@ -2,7 +2,7 @@ package net.iqaddons.mod.features.kuudra.alerts;
 
 import net.iqaddons.mod.config.categories.PhaseFourConfig;
 import net.iqaddons.mod.events.EventBus;
-import net.iqaddons.mod.events.impl.ClientTickEvent;
+import net.iqaddons.mod.events.impl.BackboneTickEvent;
 import net.iqaddons.mod.events.impl.ItemUseEvent;
 import net.iqaddons.mod.events.impl.skyblock.BackboneStateChangeEvent;
 import net.iqaddons.mod.features.Feature;
@@ -18,8 +18,8 @@ import org.jetbrains.annotations.NotNull;
 public class BackboneAlertFeature extends Feature {
 
     private static final int BACKBONE_TICKS = 22;
-    private static final int DEFAULT_BACKBONE_ADVANCE_TICKS = 2;
     private static final int BACKBONE_COOLDOWN_TICKS = 32;
+    private static final int DEFAULT_BACKBONE_ADVANCE_TICKS = 2;
 
     private final BackboneAlertManager manager = BackboneAlertManager.get();
 
@@ -34,7 +34,7 @@ public class BackboneAlertFeature extends Feature {
     @Override
     protected void onActivate() {
         subscribe(ItemUseEvent.class, this::onItemUse);
-        subscribe(ClientTickEvent.class, this::onTick);
+        subscribe(BackboneTickEvent.class, event -> onTick());
 
         manager.reset();
         postStateChange(false);
@@ -61,13 +61,14 @@ public class BackboneAlertFeature extends Feature {
 
         manager.setCooldownTicks(BACKBONE_COOLDOWN_TICKS);
         manager.setThrowOrigin(getPlayerEyePos(mc.player));
-        manager.startBackboneTimer(Math.max(1, BACKBONE_TICKS - (DEFAULT_BACKBONE_ADVANCE_TICKS + PhaseFourConfig.backboneAlertAdvanceTicks)));
+        int configuredAdvanceTicks = DEFAULT_BACKBONE_ADVANCE_TICKS + PhaseFourConfig.backboneAlertAdvanceTicks;
+        manager.startBackboneTimer(Math.max(1, BACKBONE_TICKS - configuredAdvanceTicks));
 
         postStateChange(false);
     }
 
-    private void onTick(@NotNull ClientTickEvent event) {
-        if (!event.isInGame() || mc.player == null) return;
+    private void onTick() {
+        if (mc.level == null || mc.player == null) return;
 
         boolean trackedBackHit = manager.trackBackHit(mc.player);
         BackboneAlertManager.BoneResult result = manager.tick();

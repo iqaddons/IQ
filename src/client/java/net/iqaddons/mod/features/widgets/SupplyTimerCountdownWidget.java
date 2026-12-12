@@ -41,6 +41,7 @@ public class SupplyTimerCountdownWidget extends HudWidget {
                 .showWhen(this::hasActiveCountdown);
 
         setEnabledSupplier(() -> PhaseOneConfig.SupplyTimesConfig.countdownWidget);
+        setConfigTarget(PhaseOneConfig.SupplyTimesConfig.class, "countdownWidget");
         setVisibilityCondition(() -> stateManager.phase() == KuudraPhase.SUPPLIES);
         setExampleLines(HudLine.of("§b§lSupplies: §e§l8.52s"));
     }

@@ -62,6 +62,12 @@ open class IqNanoKuudraWaypointsScreen(
     private val valueText = StringBuilder()
     private var editingRename: RenameEdit? = null
     private val renameText = StringBuilder()
+    private var textInputFocused = false
+        set(value) {
+            if (field == value) return
+            field = value
+            minecraft?.onTextInputFocusChange(this, value)
+        }
     private var pearlExtraEditor = ""
     private var saveFlash = 0f
     private var updateWaypointsConfirmUntil = 0f
@@ -133,24 +139,21 @@ open class IqNanoKuudraWaypointsScreen(
             CornerRadius.uniform(10f),
         )
         IqNanoGlobalConfigScreen.brandBackgroundPath()?.let { path ->
-            IqNanoVg.textures.textureFor(path)?.let { tex ->
-                r.withClip(panel) {
-                    r.withOpacity(0.16f) { r.backend.drawImage(tex, panel, null, CornerRadius.uniform(10f)) }
-                    r.fillRect(panel, panelEnd().withAlpha(0.22f), CornerRadius.uniform(10f))
-                }
+            r.withClip(panel) {
+                r.withOpacity(0.16f) { r.imageResource(path, panel, null, CornerRadius.uniform(10f)) }
+                r.fillRect(panel, panelEnd().withAlpha(0.22f), CornerRadius.uniform(10f))
             }
         }
         r.fillRect(Rect(panel.x, panel.y + 45f, panel.width, 1f), accent().withAlpha(0.58f))
     }
 
     private fun drawHeader(r: Renderer2D) {
-        val logo = Rect(panel.x + 16f, panel.y + 12f, 24f, 24f)
-        IqNanoVg.textures.textureFor(IqNanoGlobalConfigScreen.brandIconPath())?.let { tex ->
-            r.backend.drawImage(tex, logo, null, CornerRadius.uniform(7f))
-        }
-        r.strokeRect(logo.inset(-1.6f), accent().withAlpha(0.38f), 1.2f, CornerRadius.uniform(8f))
-        r.text(IqNanoGlobalConfigScreen.brandName(), logo.right + 9f, panel.y + 10f, 15.5f, text(), fontBold())
-        r.text("KUUDRA WAYPOINTS (W.I.P)", logo.right + 9f, panel.y + 27f, 8.8f, muted(), fontSemi())
+        val logo = Rect(panel.x + 15f, panel.y + 12f, 22f, 22f)
+        r.imageResource(IqNanoGlobalConfigScreen.brandIconPath(), logo, null, CornerRadius.uniform(6f))
+        val brand = IqNanoGlobalConfigScreen.brandName()
+        val brandY = logo.centerY - 13.5f * 0.47f
+        r.text(brand, logo.right + 8f, brandY, 13.5f, text(), fontBold())
+        r.text("Kuudra Waypoints", logo.right + 8f + r.textWidth(brand, 13.5f, fontBold()) + 4f, brandY + (13.5f - 10.5f) * 0.78f, 10.5f, muted(), IqNanoGlobalConfigScreen.fontMedium())
         val buttonGap = 7f
         val sideW = 76f
         val updateW = 148f
@@ -405,7 +408,9 @@ open class IqNanoKuudraWaypointsScreen(
         val coordinateRows = if (store.editableCoordinates(item)) {
             if (store.isPearlArea(item)) 4 else 3
         } else 0
-        val extraBlockH = if (store.isCustomPearlWaypoint(item) && pearlExtraEditor.isNotBlank()) {
+        val extraEditorVisible = (pearlExtraEditor == "DELAY" && store.isPearlWaypoint(item))
+                || (pearlExtraEditor == "SIZE" && store.isPearlWaypoint(item))
+        val extraBlockH = if (extraEditorVisible) {
             if (pearlExtraEditor == "DELAY") 37f else 35f
         } else 0f
         val coordinateBlockH = if (coordinateRows > 0) 12f + coordinateRows * fieldH + (coordinateRows - 1) * 5f + 5f else 0f
@@ -420,7 +425,7 @@ open class IqNanoKuudraWaypointsScreen(
             controlsTopMax
         }
 
-        if (store.isCustomPearlWaypoint(item) && pearlExtraEditor.isNotBlank()) {
+        if (extraEditorVisible) {
             if (pearlExtraEditor == "SIZE") {
                 r.text("Size", rect.x + pad, cursorY, 8.3f, muted(), fontSemi())
                 cursorY += 12f
@@ -481,10 +486,8 @@ open class IqNanoKuudraWaypointsScreen(
             return buttons
         }
         if (store.isPearlWaypoint(item)) {
-            if (store.isCustomPearlWaypoint(item)) {
-                buttons += Triple("Size", "Edit this custom pearl waypoint size\nPress ENTER to confirm the value, then Save Changes") { togglePearlExtra("SIZE") }
-                buttons += Triple("Delay", "Adjust this custom pearl timer\nNegative = slower/later\nPositive = faster/earlier") { togglePearlExtra("DELAY") }
-            }
+            buttons += Triple("Size", "Edit this pearl waypoint size\nPress ENTER to confirm the value, then Save Changes") { togglePearlExtra("SIZE") }
+            buttons += Triple("Delay", "Adjust this pearl timer\nNegative = slower/later\nPositive = faster/earlier") { togglePearlExtra("DELAY") }
             buttons += Triple("Area", "Move this pearl waypoint to the next area\nUseful when reorganizing default spots") {
                 val sub = store.subcategories(selectedMain).getOrNull(selectedSub).orEmpty()
                 store.moveToNextPearlArea(item)
@@ -583,8 +586,8 @@ open class IqNanoKuudraWaypointsScreen(
 
     private fun iconButton(r: Renderer2D, rect: Rect, icon: String, tooltip: String, action: () -> Unit) {
         val hover = rect.contains(mouseXf, mouseYf)
-        r.fillRect(rect, button().withAlpha(if (hover) 0.82f else 0.46f), CornerRadius.uniform(4f))
-        r.strokeRect(rect, accent().withAlpha(if (hover) 0.78f else 0.36f), 1f, CornerRadius.uniform(4f))
+        // Borderless, like the main config header: a soft backdrop only on hover.
+        if (hover) r.fillRect(rect, Color.of(1f, 1f, 1f, 0.07f), CornerRadius.uniform(5f))
         r.icon(icon, rect.inset(rect.width * 0.27f), if (hover) text() else muted())
         if (hover) hoverTooltip = rect to tooltip
         hits += Hit(rect, action)
@@ -643,7 +646,7 @@ open class IqNanoKuudraWaypointsScreen(
         r.text("0", zeroX, rect.y, 6.8f, muted(), fontSemi(), TextAlign.CENTER)
         r.text("+100", rect.right, rect.y, 6.8f, muted(), fontSemi(), TextAlign.RIGHT)
         r.text("${value.toInt()} ticks", rect.centerX, rect.bottom - 2f, 7.5f, text(), fontSemi(), TextAlign.CENTER)
-        if (hover) hoverTooltip = rect to "Custom pearl delay offset\nNegative = slower/later\nPositive = faster/earlier\nDrag, then Save Changes"
+        if (hover) hoverTooltip = rect to "Pearl delay offset\nNegative = slower/later\nPositive = faster/earlier\nDrag, then Save Changes"
         delaySliderHits += DelaySliderHit(item, rect.inset(-5f))
     }
 
@@ -658,8 +661,8 @@ open class IqNanoKuudraWaypointsScreen(
 
     private fun textButton(r: Renderer2D, rect: Rect, label: String, tooltip: String, fontSize: Float = 8.2f, action: () -> Unit) {
         val hover = rect.contains(mouseXf, mouseYf)
-        r.fillRect(rect, button().withAlpha(if (hover) 0.78f else 0.46f), CornerRadius.uniform(4f))
-        r.strokeRect(rect, accent().withAlpha(if (hover) 0.72f else 0.32f), 1f, CornerRadius.uniform(4f))
+        r.fillRect(rect, Color.of(1f, 1f, 1f, if (hover) 0.09f else 0.05f), CornerRadius.uniform(4.5f))
+        r.strokeRect(rect, Color.of(1f, 1f, 1f, if (hover) 0.16f else 0.09f), 1f, CornerRadius.uniform(4.5f))
         r.text(fit(r, label, rect.width - 8f, fontSize), rect.centerX, rect.centerY - fontSize * 0.42f, fontSize, if (hover) text() else muted(), fontSemi(), TextAlign.CENTER)
         if (hover) hoverTooltip = rect to tooltip
         hits += Hit(rect, action)
@@ -741,14 +744,14 @@ open class IqNanoKuudraWaypointsScreen(
 
     private fun drawTooltip(r: Renderer2D, source: Rect, tooltip: String) {
         val lines = tooltip.lines().filter { it.isNotBlank() }.take(7)
-        val w = lines.maxOfOrNull { r.textWidth(it, 8f, fontRegular()) }?.plus(18f)?.coerceIn(112f, 280f) ?: 128f
-        val h = 12f + lines.size * 10f
+        val w = (lines.maxOfOrNull { r.textWidth(it, 8f, fontRegular()) } ?: 0f).plus(14f).coerceAtMost(280f)
+        val h = 9f + lines.size * 10f
         val x = (mouseXf + 12f).coerceAtMost(width.toFloat() - w - 8f)
         val y = (mouseYf + 12f).coerceAtMost(height.toFloat() - h - 8f)
         val box = Rect(x, y, w, h)
-        r.fillRect(box, modal().withAlpha(0.97f), CornerRadius.uniform(5f))
-        r.strokeRect(box, accent().withAlpha(0.48f), 1f, CornerRadius.uniform(5f))
-        lines.forEachIndexed { index, line -> r.text(line, box.x + 9f, box.y + 8f + index * 10f, 8f, text(), fontRegular()) }
+        r.fillRect(box, modal().withAlpha(0.97f), CornerRadius.uniform(4f))
+        r.strokeRect(box, Color.of(1f, 1f, 1f, 0.10f), 1f, CornerRadius.uniform(4f))
+        lines.forEachIndexed { index, line -> r.text(line, box.x + 7f, box.y + 5f + index * 10f, 8f, text().withAlpha(0.88f), fontRegular()) }
     }
 
     override fun mouseClicked(click: MouseButtonEvent, doubled: Boolean): Boolean {
@@ -768,11 +771,13 @@ open class IqNanoKuudraWaypointsScreen(
             selectedItem = it.index.coerceAtLeast(0)
             editingCoordinate = null
             editingValue = null
+            refreshTextInputFocus()
             pearlExtraEditor = ""
             return true
         }
         editingCoordinate = null
         editingValue = null
+        refreshTextInputFocus()
         return super.mouseClicked(click, doubled)
     }
 
@@ -786,6 +791,7 @@ open class IqNanoKuudraWaypointsScreen(
                 InputConstants.KEY_ESCAPE -> {
                     editingRename = null
                     renameText.clear()
+                    refreshTextInputFocus()
                     true
                 }
                 InputConstants.KEY_BACKSPACE -> {
@@ -804,6 +810,7 @@ open class IqNanoKuudraWaypointsScreen(
                 InputConstants.KEY_ESCAPE -> {
                     editingValue = null
                     valueText.clear()
+                    refreshTextInputFocus()
                     true
                 }
                 InputConstants.KEY_BACKSPACE -> {
@@ -822,6 +829,7 @@ open class IqNanoKuudraWaypointsScreen(
                 InputConstants.KEY_ESCAPE -> {
                     editingCoordinate = null
                     coordinateText.clear()
+                    refreshTextInputFocus()
                     true
                 }
                 InputConstants.KEY_BACKSPACE -> {
@@ -873,16 +881,21 @@ open class IqNanoKuudraWaypointsScreen(
 
     override fun onClose() {
         updateWaypointsConfirmUntil = 0f
+        textInputFocused = false
         saveUiSession()
         minecraft?.gui?.setScreen(null)
     }
 
     override fun removed() {
+        textInputFocused = false
         saveUiSession()
         super.removed()
     }
 
     override fun isPauseScreen(): Boolean = false
+
+    override fun isInputCaptured(): Boolean =
+        editingRename != null || editingValue != null || editingCoordinate != null || super.isInputCaptured()
 
     private fun drawBorder(r: Renderer2D) {
         r.strokeRect(panel, border().withAlpha(0.82f), 1.45f, CornerRadius.uniform(10f))
@@ -928,11 +941,6 @@ open class IqNanoKuudraWaypointsScreen(
         itemScroll = itemScroll.coerceAtLeast(0f)
     }
 
-    private fun iconForMain(index: Int): String = when (index) {
-        0 -> "crosshair"
-        1 -> "zap"
-        else -> "map-pin"
-    }
     private fun defaultSubName(): String = when (selectedMain) {
         0 -> "Custom Pearls"
         1 -> "Custom Etherwarps"
@@ -978,6 +986,7 @@ open class IqNanoKuudraWaypointsScreen(
         editingRename = null
         editingValue = null
         editingCoordinate = CoordinateEdit(selectedMain, selectedSub, selectedItem, axis)
+        refreshTextInputFocus()
         coordinateText.clear()
         coordinateText.append(String.format(Locale.US, "%.1f", store.coordinate(item, axis)))
     }
@@ -986,6 +995,7 @@ open class IqNanoKuudraWaypointsScreen(
         editingRename = null
         editingCoordinate = null
         editingValue = ValueEdit(selectedMain, selectedSub, selectedItem, field)
+        refreshTextInputFocus()
         valueText.clear()
         if (field == "SIZE") valueText.append(String.format(Locale.US, "%.3f", store.pearlSize(item)))
     }
@@ -994,6 +1004,7 @@ open class IqNanoKuudraWaypointsScreen(
         editingCoordinate = null
         editingValue = null
         editingRename = RenameEdit(selectedMain, selectedSub, selectedItem)
+        refreshTextInputFocus()
         renameText.clear()
         renameText.append(item.title())
     }
@@ -1002,6 +1013,7 @@ open class IqNanoKuudraWaypointsScreen(
         editingCoordinate = null
         editingValue = null
         editingRename = RenameEdit(selectedMain, selectedSub, null)
+        refreshTextInputFocus()
         renameText.clear()
         renameText.append(current)
     }
@@ -1017,6 +1029,7 @@ open class IqNanoKuudraWaypointsScreen(
         }
         store.load()
         editingRename = null
+        refreshTextInputFocus()
         renameText.clear()
     }
 
@@ -1030,6 +1043,7 @@ open class IqNanoKuudraWaypointsScreen(
             }
         }
         editingCoordinate = null
+        refreshTextInputFocus()
         coordinateText.clear()
     }
 
@@ -1043,13 +1057,19 @@ open class IqNanoKuudraWaypointsScreen(
             }
         }
         editingValue = null
+        refreshTextInputFocus()
         valueText.clear()
+    }
+
+    private fun refreshTextInputFocus() {
+        textInputFocused = editingRename != null || editingValue != null || editingCoordinate != null
     }
 
     private fun togglePearlExtra(field: String) {
         pearlExtraEditor = if (pearlExtraEditor == field) "" else field
         editingCoordinate = null
         editingValue = null
+        refreshTextInputFocus()
         draggingDelaySlider = null
     }
 

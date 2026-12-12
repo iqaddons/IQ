@@ -4,6 +4,8 @@ import net.iqaddons.mod.screen.nano.IqNanoConfigScreen;
 import net.minecraft.client.gui.screens.Screen;
 import org.jetbrains.annotations.Nullable;
 
+import java.lang.reflect.Field;
+
 public class IQConfigScreen extends IqNanoConfigScreen {
 
     @SuppressWarnings("unused")
@@ -14,6 +16,15 @@ public class IQConfigScreen extends IqNanoConfigScreen {
     @SuppressWarnings("unused")
     public static IQConfigScreen atEntry(@Nullable Screen parent, String categoryId, String entryLabel, Class<?>... configClasses) {
         return new IQConfigScreen(parent, categoryId, entryLabel, configClasses);
+    }
+
+    /** Opens the full config focused on the entry bound to {@code field} (used by HUD editor right-click). */
+    public static IQConfigScreen atField(@Nullable Screen parent, Field field) {
+        return new IQConfigScreen(parent, field);
+    }
+
+    public IQConfigScreen(@Nullable Screen parent, @Nullable Field entryField, Class<?>... configClasses) {
+        super(parent, entryField, configClasses);
     }
 
     public IQConfigScreen(@Nullable Screen parent, Class<?>... configClasses) {

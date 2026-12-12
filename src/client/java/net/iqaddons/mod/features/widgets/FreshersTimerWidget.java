@@ -1,5 +1,6 @@
 package net.iqaddons.mod.features.widgets;
 
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import lombok.extern.slf4j.Slf4j;
 import net.iqaddons.mod.config.categories.PhaseTwoConfig;
 import net.iqaddons.mod.events.impl.ChatReceivedEvent;
@@ -44,6 +45,7 @@ public class FreshersTimerWidget extends HudWidget {
         );
 
         setEnabledSupplier(() -> PhaseTwoConfig.freshTimers);
+        setConfigTarget(PhaseTwoConfig.class, "freshTimers");
         setVisibilityCondition(() -> {
             var phase = kuudraManager.phase();
             boolean inTrackedPhases = KuudraPhase.isOneOf(
@@ -204,6 +206,7 @@ public class FreshersTimerWidget extends HudWidget {
     }
 
     private boolean isInstanceTransferMessage(@NotNull String message) {
+        if (KuudraChatTriggers.isPlayerChat(message)) return false;
         return message.contains("Sending to server")
                 || (message.contains("Starting in ") && message.contains(" seconds"));
     }

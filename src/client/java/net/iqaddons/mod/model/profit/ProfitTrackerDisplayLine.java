@@ -8,6 +8,7 @@ public enum ProfitTrackerDisplayLine {
     RUNS("runs", "Runs"),
     CHESTS("chests", "Chests"),
     REROLLS("rerolls", "Rerolls"),
+    ARCHFIEND("archfiend", "Archfiend Helmet"),
     AVG_TIME("avgTime", "Avg Time"),
     BEST_TIME("bestTime", "Best Time"),
     TIME("time", "Time"),

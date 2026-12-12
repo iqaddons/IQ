@@ -17,17 +17,36 @@ public class KuudraGeneralConfig {
     private static final String PACE_SPLITS_BENCHMARKS_DESCRIPTION =
             "Pace is the run time to beat so just set the best possible times in each phase.";
 
-    @ConfigOption.Separator("KUUDRA WAYPOINTS")
-    @ConfigButton(title = "Kuudra Waypoints", text = "OPEN")
-    @Comment("Open the IQ waypoint editor to customize, create, and edit Kuudra waypoints.")
-    @SuppressWarnings("unused")
-    public static final Runnable openKuudraWaypoints = () -> {
-        Minecraft mc = Minecraft.getInstance();
-        mc.execute(() -> mc.gui.setScreen(new KuudraWaypointsScreen(mc.gui.screen())));
-    };
+    @ConfigOption.Separator("Rankings")
+    @ConfigEntry(
+            id = "kuudraWrLeaderboard",
+            translation = "Kuudra Leaderboard"
+    )
+    @Comment("Compete with every IQ user on the Infernal Kuudra leaderboard, also shown on our Discord and website (/iq lb)")
+    public static boolean kuudraWrLeaderboard = true;
 
-    @ConfigOption.Separator("Kuudra Splits")
+    @ConfigEntry(
+            id = "kuudraWrLeaderboardConfig",
+            translation = "Kuudra Leaderboard Config"
+    )
+    @Comment("Run tracking, World Record alerts and which rankings you use")
+    public static final KuudraWrLeaderboardConfig kuudraWrLeaderboardConfig = new KuudraWrLeaderboardConfig();
 
+    @ConfigEntry(
+            id = "personalBestTracker",
+            translation = "Personal Best Tracker"
+    )
+    @Comment("Track your personal best Kuudra time and notify when beaten (/iq pb)")
+    public static boolean personalBestTracker = true;
+
+    @ConfigEntry(
+            id = "phaseSplitsPBTracker",
+            translation = "Phase Personal Best Tracker"
+    )
+    @Comment("Track your personal best time for each individual T5 Kuudra phase (/iq pbs)")
+    public static boolean phaseSplitsPBTracker = true;
+
+    @ConfigOption.Separator("Overlays")
     @ConfigEntry(
             id = "customSplits",
             translation = "Kuudra Splits"
@@ -41,6 +60,129 @@ public class KuudraGeneralConfig {
     )
     @Comment("Customize the color of each phase of Custom Splits")
     public static final SplitColorConfig splitColorConfig = new SplitColorConfig();
+
+    @ConfigEntry(
+            id = "customSplitsBenchmarks",
+            translation = "Pace Splits Benchmarks"
+    )
+    @Comment(PACE_SPLITS_BENCHMARKS_DESCRIPTION)
+    public static final CustomSplitsBenchmarks customSplitsBenchmarks = new CustomSplitsBenchmarks();
+
+    @ConfigEntry(
+            id = "kuudraProfitTracker",
+            translation = "Kuudra Profit Tracker"
+    )
+    @Comment("Display an overlay that tracks all your kuudra runs and calculates profit when opening chests")
+    public static boolean kuudraProfitTracker = true;
+
+    @ConfigEntry(
+            id = "profitTrackerColorConfig",
+            translation = "Profit Tracker Colors"
+    )
+    @Comment("Customize the color of each line in the Profit Tracker widget")
+    public static final ProfitTrackerColorConfig profitTrackerColorConfig = new ProfitTrackerColorConfig();
+
+    @ConfigEntry(
+            id = "profitTrackerConfig",
+            translation = "Profit Tracker Config"
+    )
+    @Comment("Customize visibility, pricing, faction, and value calculations for the Profit Tracker")
+    public static final ProfitTrackerConfig profitTrackerConfig = new ProfitTrackerConfig();
+
+    @ConfigEntry(
+            id = "chestCounterTracker",
+            translation = "Chest Counter Tracker"
+    )
+    @Comment("Display a widget that tracks all kuudra chest until the limit of 60/60")
+    public static boolean chestCounterTracker = true;
+
+    @ConfigEntry(
+            id = "chestCounterConfig",
+            translation = "Chest Counter Config"
+    )
+    @Comment("Configure visibility and party announcements for the Chest Counter")
+    public static final ChestCounterConfig chestCounterConfig = new ChestCounterConfig();
+
+    @ConfigEntry(
+            id = "chestValueWidget",
+            translation = "Chest Value Display"
+    )
+    @Comment("Show the value of each chest when opened")
+    public static boolean chestValueWidget = true;
+
+    @ConfigOption.Separator("Tools")
+    @ConfigButton(title = "Kuudra Waypoints", text = "OPEN")
+    @Comment("Open the IQ waypoint editor to customize, create, and edit Kuudra waypoints")
+    @SuppressWarnings("unused")
+    public static final Runnable openKuudraWaypoints = () -> {
+        Minecraft mc = Minecraft.getInstance();
+        mc.execute(() -> mc.gui.setScreen(new KuudraWaypointsScreen(mc.gui.screen())));
+    };
+
+    @ConfigEntry(
+            id = "croesusHelper",
+            translation = "Croesus Helper"
+    )
+    @Comment("Highlight already opened chests in Croesus and Vesuvius menus")
+    public static boolean croesusHelper = true;
+
+    @ConfigEntry(
+            id = "autoRequeue",
+            translation = "Auto Requeue"
+    )
+    @Comment("Automatically start a new Kuudra run after the boss is defeated")
+    public static boolean autoRequeue = true;
+
+    @ConfigEntry(
+            id = "autoRequeueConfig",
+            translation = "Auto Requeue Config"
+    )
+    @Comment("Configure Auto Requeue options: delay, auto-stop and run time threshold")
+    public static final AutoRequeueConfig autoRequeueConfig = new AutoRequeueConfig();
+
+    @ConfigOption.Separator("Alerts")
+    @ConfigEntry(
+            id = "kuudraNotifications",
+            translation = "Kuudra Notifications"
+    )
+    @Comment("Configure alerts for important Kuudra-related events")
+    public static final KuudraNotifications kuudraNotifications = new KuudraNotifications();
+
+    @ConfigEntry(
+            id = "abilityAnnounce",
+            translation = "Ability Announce"
+    )
+    @Comment("Announce ability usage in party chat")
+    public static final AbilityAnnounce abilityAnnounce = new AbilityAnnounce();
+
+    @ConfigOption.Separator("Visuals")
+    @ConfigEntry(
+            id = "hideUselessArmorStands",
+            translation = "Hide Useless Armor Stands"
+    )
+    @Comment("Hide armor stands used for visual effects that don't provide useful information")
+    public static boolean hideUselessArmorStands = true;
+
+    @ConfigEntry(
+            id = "hideUselessArmorStandsConfig",
+            translation = "Hide Useless Armor Stands Config"
+    )
+    @Comment("Choose which decorative armor stands should be hidden from the Kuudra arena")
+    public static final HideUselessArmorStandsConfig hideUselessArmorStandsConfig = new HideUselessArmorStandsConfig();
+
+    @ConfigEntry(
+            id = "hideMobNametags",
+            translation = "Hide Mob Nametags"
+    )
+    @Comment("Prevent loading nametags from Kuudra mobs")
+    public static boolean hideMobNametags = true;
+
+    @ConfigEntry(
+            id = "hideKuudraBossBar",
+            translation = "Hide Kuudra Boss Bar"
+    )
+    @Comment("Hide Kuudra's vanilla boss bar during runs")
+    public static boolean hideKuudraBossBar = false;
 
     @ConfigObject
     public static class SplitColorConfig {
@@ -85,82 +227,6 @@ public class KuudraGeneralConfig {
         public static TextColor pace = TextColor.DARK_AQUA;
     }
 
-    @ConfigEntry(
-            id = "customSplitsBenchmarks",
-            translation = "Pace Splits Benchmarks"
-    )
-    @Comment(PACE_SPLITS_BENCHMARKS_DESCRIPTION)
-    public static final CustomSplitsBenchmarks customSplitsBenchmarks = new CustomSplitsBenchmarks();
-
-    @ConfigOption.Separator("Profit Tracking")
-
-    @ConfigEntry(
-            id = "kuudraProfitTracker",
-            translation = "Kuudra Profit Tracker"
-    )
-    @Comment("Display an overlay that tracks all your kuudra runs and calculates profit when opening chests")
-    public static boolean kuudraProfitTracker = true;
-
-    @ConfigEntry(
-            id = "profitTrackerColorConfig",
-            translation = "Profit Tracker Colors"
-    )
-    @Comment("Customize the color of each line in the Profit Tracker widget")
-    public static final ProfitTrackerColorConfig profitTrackerColorConfig = new ProfitTrackerColorConfig();
-
-    @ConfigEntry(
-            id = "profitTrackerConfig",
-            translation = "Profit Tracker Config"
-    )
-    @Comment("Customize visibility, pricing, faction, and value calculations for the Profit Tracker")
-    public static final ProfitTrackerConfig profitTrackerConfig = new ProfitTrackerConfig();
-
-    @ConfigOption.Separator("Kuudra Chests")
-
-    @ConfigEntry(
-            id = "chestCounterTracker",
-            translation = "Chest Counter Tracker"
-    )
-    @Comment("Display a widget that tracks all kuudra chest until the limit of 60/60")
-    public static boolean chestCounterTracker = true;
-
-    @ConfigEntry(
-            id = "chestCounterConfig",
-            translation = "Chest Counter Config"
-    )
-    @Comment("Configure visibility and party announcements for the Chest Counter")
-    public static final ChestCounterConfig chestCounterConfig = new ChestCounterConfig();
-
-    @ConfigEntry(
-            id = "chestValueWidget",
-            translation = "Chest Value Display"
-    )
-    @Comment("Show the value of each chest when opened")
-    public static boolean chestValueWidget = true;
-
-    @ConfigEntry(
-            id = "croesusHelper",
-            translation = "Croesus Helper"
-    )
-    @Comment("Highlight already opened chests in Croesus and Vesuvius menus")
-    public static boolean croesusHelper = true;
-
-    @ConfigOption.Separator("Kuudra Requeuing")
-
-    @ConfigEntry(
-            id = "autoRequeue",
-            translation = "Auto Requeue"
-    )
-    @Comment("Automatically start a new Kuudra run after the boss is defeated")
-    public static boolean autoRequeue = true;
-
-    @ConfigEntry(
-            id = "autoRequeueConfig",
-            translation = "Auto Requeue Config"
-    )
-    @Comment("Configure Auto Requeue options: delay, auto-stop and run time threshold")
-    public static final AutoRequeueConfig autoRequeueConfig = new AutoRequeueConfig();
-
     @ConfigObject
     public static class AutoRequeueConfig {
 
@@ -168,7 +234,7 @@ public class KuudraGeneralConfig {
                 id = "requeueDelay",
                 translation = "Auto Requeue Delay"
         )
-        @Comment("Delay before requeueing (in ticks).")
+        @Comment("Delay before requeueing (in ticks)")
         @ConfigOption.Range(min = 1, max = 50)
         @ConfigOption.Slider
         public static int requeueDelay = 20;
@@ -189,15 +255,6 @@ public class KuudraGeneralConfig {
         @ConfigOption.Slider
         public static double autoStopAutoRequeueOverallSeconds = 50.49;
     }
-
-    @ConfigOption.Separator("Notifications")
-
-    @ConfigEntry(
-            id = "kuudraNotifications",
-            translation = "Kuudra Notifications"
-    )
-    @Comment("Configure alerts for important Kuudra-related events")
-    public static final KuudraNotifications kuudraNotifications = new KuudraNotifications();
 
     @ConfigObject
     public static class KuudraNotifications {
@@ -294,13 +351,6 @@ public class KuudraGeneralConfig {
         public static boolean supplyPickedUp = true;
     }
 
-    @ConfigEntry(
-            id = "abilityAnnounce",
-            translation = "Ability Announce"
-    )
-    @Comment("Announce ability usage in party chat")
-    public static final AbilityAnnounce abilityAnnounce = new AbilityAnnounce();
-
     @ConfigObject
     public static class AbilityAnnounce {
 
@@ -344,36 +394,6 @@ public class KuudraGeneralConfig {
         }
     }
 
-    @ConfigEntry(
-            id = "personalBestTracker",
-            translation = "Personal Best Tracker"
-    )
-    @Comment("Track your personal best Kuudra time and notify when beaten (/iq pb)")
-    public static boolean personalBestTracker = true;
-
-    @ConfigEntry(
-            id = "phaseSplitsPBTracker",
-            translation = "Phase Personal Best Tracker"
-    )
-    @Comment("Track your personal best time for each individual T5 Kuudra phase (/iq pbs)")
-    public static boolean phaseSplitsPBTracker = true;
-
-    @ConfigOption.Separator("Visuals")
-
-    @ConfigEntry(
-            id = "hideUselessArmorStands",
-            translation = "Hide Useless Armor Stands"
-    )
-    @Comment("Hide armor stands used for visual effects that don't provide useful information")
-    public static boolean hideUselessArmorStands = true;
-
-    @ConfigEntry(
-            id = "hideUselessArmorStandsConfig",
-            translation = "Hide Useless Armor Stands Config"
-    )
-    @Comment("Choose which decorative armor stands should be hidden from the Kuudra arena")
-    public static final HideUselessArmorStandsConfig hideUselessArmorStandsConfig = new HideUselessArmorStandsConfig();
-
     @ConfigObject
     public static class HideUselessArmorStandsConfig {
 
@@ -401,13 +421,6 @@ public class KuudraGeneralConfig {
             return build || rightCannon || leftCannon || shop || others;
         }
     }
-
-    @ConfigEntry(
-            id = "hideMobNametags",
-            translation = "Hide Mob Nametags"
-    )
-    @Comment("Prevent loading nametags from Kuudra mobs")
-    public static boolean hideMobNametags = true;
 
     @ConfigObject
     public static class CustomSplitsBenchmarks {
@@ -464,13 +477,6 @@ public class KuudraGeneralConfig {
         }
     }
 
-    @ConfigEntry(
-            id = "hideKuudraBossBar",
-            translation = "Hide Kuudra Boss Bar"
-    )
-    @Comment("Hide Kuudra's vanilla boss bar during runs")
-    public static boolean hideKuudraBossBar = false;
-
     @ConfigObject
     public static class ChestCounterConfig {
         @ConfigEntry(id = "chestCounterVisibility", translation = "Chest Counter Visibility")
@@ -481,6 +487,10 @@ public class KuudraGeneralConfig {
         @ConfigEntry(id = "chestCounterPartyAnnouncements", translation = "Chest Counter Party Announcements")
         @Comment("Send reminders to party chat at milestones and when nearing the cap")
         public static boolean chestCounterPartyAnnouncements = true;
+
+        @ConfigEntry(id = "chestCounterSmartTracking", translation = "Smart Tracking")
+        @Comment("Correct the chest count from the Croesus/Vesuvius pages you open and notify in chat when it changes")
+        public static boolean chestCounterSmartTracking = true;
     }
 
     @ConfigObject
@@ -489,7 +499,7 @@ public class KuudraGeneralConfig {
                 title = "Display Options",
                 text = "OPEN"
         )
-        @Comment("Choose which Profit Tracker lines are visible. Drag lines between Active and Inactive, or reorder the Active list.")
+        @Comment("Choose which Profit Tracker lines are visible. Drag lines between Active and Inactive, or reorder the Active list")
         @SuppressWarnings("unused")
         public static final Runnable openDisplayOptions = () -> {};
 
@@ -601,4 +611,75 @@ public class KuudraGeneralConfig {
         SALVAGE, AUCTION
     }
 
+    @ConfigObject
+    public static class KuudraWrLeaderboardConfig {
+
+        @ConfigOption.Separator("World Records")
+        @ConfigEntry(id = "wrTrackRuns", translation = "Track Your Runs")
+        @Comment("Sends your finished Infernal runs to IQ. Every ranking is built from them")
+        public static boolean trackRuns = true;
+
+        @ConfigEntry(id = "wrRecordAlert", translation = "Record Alert")
+        @Comment("Chat message when someone beats or ties a World Record")
+        public static boolean recordAlert = true;
+
+        @ConfigEntry(id = "wrSoundAlert", translation = "Sound Alert")
+        @Comment("Plays a sound with the record alert")
+        public static boolean soundAlert = true;
+
+        @ConfigEntry(id = "wrPossibleWrMessage", translation = "Possible WR Message")
+        @Comment("Tells you right after your run when it beats a World Record, before the server confirms it")
+        public static boolean possibleWrMessage = true;
+
+        @ConfigEntry(id = "wrBestRunPerParty", translation = "Best Run Per Party")
+        @Comment("In /iq lb, shows only the best run of each party, so one party takes one spot")
+        public static boolean bestRunPerParty = true;
+
+        @ConfigEntry(id = "wrShowRecordIcons", translation = "Show Record Icons")
+        @Comment("Shows the record icon before the names of current record holders in chat")
+        public static boolean showRecordIcons = true;
+
+        @ConfigOption.Separator("Record Alert Categories")
+        @ConfigEntry(id = "wrAlertDaily", translation = "Daily")
+        @Comment("Record alerts for the Daily category")
+        public static boolean alertDaily = true;
+
+        @ConfigEntry(id = "wrAlertWeekly", translation = "Weekly")
+        @Comment("Record alerts for the Weekly category")
+        public static boolean alertWeekly = true;
+
+        @ConfigEntry(id = "wrAlertMonthly", translation = "Monthly")
+        @Comment("Record alerts for the Monthly category")
+        public static boolean alertMonthly = true;
+
+        @ConfigEntry(id = "wrAlertLifetime", translation = "Lifetime")
+        @Comment("Record alerts for the Lifetime category")
+        public static boolean alertLifetime = true;
+
+        @ConfigOption.Separator("Other Rankings")
+        @ConfigEntry(id = "lbCompletions", translation = "Completions")
+        @Comment("Who finished the most Infernal runs in the Daily, Weekly and Monthly. Command: /iq lb completions")
+        public static boolean completions = true;
+
+        @ConfigEntry(id = "lbPowerRanking", translation = "Power Ranking")
+        @Comment("Points from every top 10 in WRs and Completions. Command: /iq points")
+        public static boolean powerRanking = true;
+
+        @ConfigEntry(id = "lbPlayerStats", translation = "Player Stats")
+        @Comment("All-time averages like run time, pull time and supply pickup. Command: /iq stats")
+        public static boolean playerStats = true;
+
+        @ConfigEntry(id = "lbProfileOnPartyJoin", translation = "Profile on Party Join")
+        @Comment("Shows the IQ profile of each player who joins your party, with a button to kick them")
+        public static boolean profileOnPartyJoin = true;
+
+        @ConfigOption.Separator("Period Messages")
+        @ConfigEntry(id = "wrResetAlert", translation = "Reset Message")
+        @Comment("Chat message when the Daily, Weekly and Monthly rankings reset (00:00 UTC-4)")
+        public static boolean resetAlert = true;
+
+        @ConfigEntry(id = "wrResultsAlert", translation = "Results Message")
+        @Comment("Chat message with the winners when a Daily, Weekly or Monthly ends. Hover it for the top 10")
+        public static boolean resultsAlert = true;
+    }
 }

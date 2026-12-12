@@ -23,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Predicate;
 
 @Slf4j
 @Getter
@@ -129,7 +130,26 @@ public final class HudManager {
 
     public void renderOnHandledScreen(@NotNull GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
         if (IqNanoGlobalConfigScreen.isSharedModernHudStyle() && net.iqaddons.mod.nanovg.IqNanoVg.isSupported()) return;
-        renderWidgets(context, mouseX, mouseY, delta);
+        renderWidgets(context, mouseX, mouseY, delta, widget -> !widget.isScreenForeground());
+    }
+
+    /**
+     * Draws the screen foreground widgets in a new GUI stratum after the whole container
+     * screen, so nothing from the inventory (or other mods drawing over it) covers them.
+     * Tooltips still come after, in their own stratum.
+     */
+    public void renderScreenForeground(@NotNull GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
+        if (IqNanoGlobalConfigScreen.isSharedModernHudStyle() && net.iqaddons.mod.nanovg.IqNanoVg.isSupported()) {
+            // OpenGL NanoVG draws after the frame (already on top); Vulkan draws inside the GUI pass.
+            if (net.iqaddons.mod.nanovg.IqNanoVg.isVulkan()) {
+                IqHudNanoRenderer.renderScreenForegroundNative(mc, context);
+            }
+            return;
+        }
+        if (widgets.stream().noneMatch(widget -> widget.isScreenForeground() && widget.shouldRender())) return;
+
+        context.nextStratum();
+        renderWidgets(context, mouseX, mouseY, delta, HudWidget::isScreenForeground);
     }
 
     public void renderAll(@NotNull GuiGraphicsExtractor context, int mouseX, int mouseY, float delta) {
@@ -151,6 +171,15 @@ public final class HudManager {
     }
 
     private void renderWidgets(@NotNull GuiGraphicsExtractor context, double mouseX, double mouseY, float delta) {
+        renderWidgets(context, mouseX, mouseY, delta, widget -> true);
+    }
+
+    private void renderWidgets(
+            @NotNull GuiGraphicsExtractor context,
+            double mouseX, double mouseY,
+            float delta,
+            @NotNull Predicate<HudWidget> filter
+    ) {
         if (mc.player == null) return;
         if (mc.gui.hud.isHidden()) return;
         if (mc.gui.screen() instanceof HudEditScreen) return;
@@ -158,6 +187,7 @@ public final class HudManager {
         if (!IqNanoGlobalConfigScreen.isSharedGlobalHudEnabled()) return;
 
         for (HudWidget widget : widgets) {
+            if (!filter.test(widget)) continue;
             updateWidgetActivation(widget);
 
             if (widget.isActive()) {

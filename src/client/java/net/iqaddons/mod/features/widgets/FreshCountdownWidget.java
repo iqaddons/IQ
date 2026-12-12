@@ -1,5 +1,6 @@
 package net.iqaddons.mod.features.widgets;
 
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import lombok.extern.slf4j.Slf4j;
 import net.iqaddons.mod.events.impl.ChatReceivedEvent;
 import net.iqaddons.mod.config.categories.PhaseTwoConfig;
@@ -44,6 +45,7 @@ public class FreshCountdownWidget extends HudWidget {
         countdownLine = HudLine.of("§a8.5s");
 
         setEnabledSupplier(() -> PhaseTwoConfig.freshCountdown);
+        setConfigTarget(PhaseTwoConfig.class, "freshCountdown");
         setVisibilityCondition(() -> freshActive && stateManager.phase() == KuudraPhase.BUILD);
 
         setExampleLines(HudLine.of("§a8.5s"));
@@ -170,6 +172,7 @@ public class FreshCountdownWidget extends HudWidget {
     }
 
     private boolean isInstanceTransferMessage(@NotNull String message) {
+        if (KuudraChatTriggers.isPlayerChat(message)) return false;
         return message.contains("Sending to server") || message.contains("Starting in 4 seconds...");
     }
 

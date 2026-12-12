@@ -10,6 +10,7 @@ import net.iqaddons.mod.events.impl.skyblock.supply.SupplyPickupEvent;
 import net.iqaddons.mod.events.impl.skyblock.supply.SupplyPlaceEvent;
 import net.iqaddons.mod.events.impl.skyblock.supply.SupplyProgressEvent;
 import net.iqaddons.mod.manager.SupplyStateManager;
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import net.iqaddons.mod.model.spot.PreSpot;
 import net.iqaddons.mod.utils.StringUtils;
 import net.iqaddons.mod.utils.TextFormatUtil;
@@ -33,6 +34,9 @@ public final class SupplyDetector {
     }
 
     public void detect(@NotNull ChatReceivedEvent event, @NotNull String message, @NotNull Consumer<Event> postEvent) {
+        // Supply lines are system messages; party/all chat copies of them are spoofs.
+        if (KuudraChatTriggers.isPlayerChat(message)) return;
+
         if (message.contains(SUPPLY_PICKUP_MESSAGE)) {
             var player = client.player;
             if (player == null) return;

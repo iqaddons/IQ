@@ -19,15 +19,25 @@ import net.iqaddons.mod.features.kuudra.waypoints.SkipWaypointFeature;
 import net.iqaddons.mod.features.widgets.CustomSplitsWidget;
 import net.iqaddons.mod.features.widgets.FreshersTimerWidget;
 import net.iqaddons.mod.hud.HudManager;
+import net.iqaddons.mod.manager.BackboneAlertManager;
 import net.iqaddons.mod.manager.ChestCounterManager;
 import net.iqaddons.mod.manager.KuudraDebugManager;
 import net.iqaddons.mod.manager.KuudraStateManager;
+import net.iqaddons.mod.manager.NickColorManager;
 import net.iqaddons.mod.manager.PersonalBestManager;
 import net.iqaddons.mod.manager.PhaseSplitsPBManager;
 import net.iqaddons.mod.manager.SupplyStateManager;
 import net.iqaddons.mod.manager.pricing.KuudraProfitTrackerManager;
 import net.iqaddons.mod.model.kuudra.KuudraPhase;
 import net.iqaddons.mod.model.profit.ProfitScope;
+import net.iqaddons.mod.runs.LeaderboardView;
+import net.iqaddons.mod.runs.RunHover;
+import net.iqaddons.mod.runs.RunRecorder;
+import net.iqaddons.mod.runs.RunsFormat;
+import net.iqaddons.mod.runs.RunsClient;
+import net.iqaddons.mod.runs.RunsRemoteConfig;
+import net.iqaddons.mod.runs.RunsText;
+import net.iqaddons.mod.runs.SimulatedRun;
 import net.iqaddons.mod.utils.update.ModrinthUpdateChecker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.ClickEvent;
@@ -43,6 +53,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -52,6 +63,8 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
 import static com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg;
 import static com.mojang.brigadier.arguments.DoubleArgumentType.getDouble;
+import static com.mojang.brigadier.arguments.LongArgumentType.getLong;
+import static com.mojang.brigadier.arguments.LongArgumentType.longArg;
 import static com.mojang.brigadier.arguments.IntegerArgumentType.getInteger;
 import static com.mojang.brigadier.arguments.IntegerArgumentType.integer;
 
@@ -62,6 +75,27 @@ public class IQCommand {
     private static final long PROFIT_RESET_CONFIRM_WINDOW_MS = 10_000L;
     private static ProfitScope pendingProfitResetScope = null;
     private static long pendingProfitResetExpiresAt = 0L;
+
+    private static int reloadNickColors(@NotNull FabricClientCommandSource source) {
+        source.sendFeedback(Component.literal("§d§l[IQ] §r§7Fetching nick colors..."));
+        NickColorManager.INSTANCE.refreshNow().thenAccept(result -> mc.execute(() -> source.sendFeedback(Component.literal(switch (result.status()) {
+            case UPDATED -> "§d§l[IQ] §r§fNick colors updated: §e" + result.nicks() + "§f nicks.";
+            case UNCHANGED -> "§d§l[IQ] §r§fNick colors already up to date (§e" + result.nicks() + "§f nicks).";
+            case COOLDOWN -> "§d§l[IQ] §r§cWait §e" + (result.retryInMillis() + 999) / 1000 + "s§c before reloading nick colors again.";
+            case FAILED -> "§d§l[IQ] §r§cCould not reach the IQ server. Keeping the current nick colors.";
+        }))));
+        return 1;
+    }
+
+    /** /iq nicks toggle [on|off]: animated custom nick colors on this PC (saved; on by default). */
+    private static int toggleNickColors(@NotNull FabricClientCommandSource source, boolean on) {
+        boolean saved = net.iqaddons.mod.render.text.NickColorsToggle.set(on);
+        source.sendFeedback(Component.literal(on
+                ? "§d§l[IQ] §r§fCustom nick colors §aON§f."
+                : "§d§l[IQ] §r§fCustom nick colors §cOFF§f. Names now show their normal color."));
+        if (!saved) source.sendFeedback(Component.literal("§d§l[IQ] §r§cCould not save this choice; it resets on restart."));
+        return 1;
+    }
 
     public static void register(@NotNull CommandDispatcher<FabricClientCommandSource> dispatcher) {
         dispatcher.register(
@@ -99,6 +133,12 @@ public class IQCommand {
                             ctx.getSource().sendFeedback(Component.literal("§d§l[IQ] §r§fWaypoints and configs reloaded."));
                             return 1;
                         }))
+                        .then(literal("nicks")
+                                .then(literal("reload").executes(ctx -> reloadNickColors(ctx.getSource())))
+                                .then(literal("toggle")
+                                        .executes(ctx -> toggleNickColors(ctx.getSource(), !net.iqaddons.mod.render.text.NickColorsToggle.enabled()))
+                                        .then(literal("on").executes(ctx -> toggleNickColors(ctx.getSource(), true)))
+                                        .then(literal("off").executes(ctx -> toggleNickColors(ctx.getSource(), false)))))
                         .then(literal("discord").executes(ctx -> {
                             Blaze3D.openUri(URI.create("https://discord.gg/HdhXhCWcW9"));
                             ctx.getSource().sendFeedback(Component.literal("§d§l[IQ] §r§fOpening IQ Discord invite..."));
@@ -173,8 +213,407 @@ public class IQCommand {
                                                 .executes(ctx -> startKuudraDebugInFront(ctx.getSource(), getDouble(ctx, "distance")))))
                                 .then(literal("stop").executes(ctx -> stopKuudraDebug(ctx.getSource()))))
                          .then(literal("updateconfig").executes(ctx -> updateConfigToDefault(ctx.getSource())))
+                        .then(literal("points")
+                                .executes(ctx -> runsPoints(ctx.getSource(), null))
+                                .then(argument("player", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .executes(ctx -> runsPoints(ctx.getSource(),
+                                                com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "player")))))
+                        .then(literal("profile")
+                                .executes(ctx -> runsProfile(ctx.getSource(), null))
+                                .then(argument("player", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                        .executes(ctx -> runsProfile(ctx.getSource(),
+                                                com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "player")))))
+                        .then(literal("style")
+                                .executes(ctx -> runsStyle(ctx.getSource(), null))
+                                .then(literal("auto").executes(ctx -> runsStyle(ctx.getSource(), "auto")))
+                                .then(literal("daily").executes(ctx -> runsStyle(ctx.getSource(), "daily")))
+                                .then(literal("weekly").executes(ctx -> runsStyle(ctx.getSource(), "weekly")))
+                                .then(literal("monthly").executes(ctx -> runsStyle(ctx.getSource(), "monthly")))
+                                .then(literal("lifetime").executes(ctx -> runsStyle(ctx.getSource(), "lifetime"))))
+                        .then(literal("online").requires(src -> RunsClient.INSTANCE.showAdminCommands()).executes(ctx -> iqOnline(ctx.getSource())))
+                        .then(leaderboardCommand("lb"))
+                        .then(leaderboardCommand("leaderboard"))
+                        .then(statsCommand("stats"))
+                        .then(literal("runs")
+                                .then(literal("ping").requires(src -> RunsClient.INSTANCE.showAdminCommands()).executes(ctx -> runsPing(ctx.getSource())))
+                                .then(literal("link")
+                                        .then(argument("code", com.mojang.brigadier.arguments.StringArgumentType.word())
+                                                .executes(ctx -> runsLink(ctx.getSource(),
+                                                        com.mojang.brigadier.arguments.StringArgumentType.getString(ctx, "code")))))
+                                .then(literal("sim").requires(src -> RunsClient.INSTANCE.showAdminCommands())
+                                        .then(literal("clear").executes(ctx -> runsClearSims(ctx.getSource())))
+                                        .then(argument("seconds", doubleArg(30.0d, 119.99d))
+                                                .executes(ctx -> runsSimulate(ctx.getSource(), getDouble(ctx, "seconds"), false))
+                                                .then(literal("verified")
+                                                        .executes(ctx -> runsSimulate(ctx.getSource(), getDouble(ctx, "seconds"), true)))))
+                                .then(literal("view").requires(src -> RunsClient.INSTANCE.showAdminCommands())
+                                        .then(argument("id", longArg(1L))
+                                                .executes(ctx -> runsView(ctx.getSource(), getLong(ctx, "id"))))))
 
         );
+    }
+
+    private static final String RUNS_PREFIX = "§d§l[IQ] §r";
+
+    private static void runsReply(@NotNull FabricClientCommandSource source, @NotNull List<Component> lines) {
+        mc.execute(() -> lines.forEach(source::sendFeedback));
+    }
+
+    private static void runsReply(@NotNull FabricClientCommandSource source, @NotNull String text) {
+        runsReply(source, List.of(Component.literal(RUNS_PREFIX + text)));
+    }
+
+    private static int runsPing(@NotNull FabricClientCommandSource source) {
+        source.sendFeedback(Component.literal(RUNS_PREFIX + "§7Pinging runs service..."));
+        runsAsync(source, RunsClient.INSTANCE.ping(), p -> {
+            List<Component> out = new ArrayList<>();
+            if (!p.up()) {
+                out.add(Component.literal(RUNS_PREFIX + "§fRuns service: §cDOWN §7(" + p.error() + ")"));
+            } else {
+                out.add(Component.literal(RUNS_PREFIX + "§fRuns service: §aUP §7(" + p.latencyMs() + " ms)"
+                        + (p.error() != null ? " §c" + p.error() : "")));
+                RunsRemoteConfig c = p.config();
+                out.add(Component.literal("§fFlags: " + flagText("submit", c.submitEnabled()) + " §7· "
+                        + flagText("toast", c.showSubmitToast()) + " §7· "
+                        + flagText("leaderboard", c.leaderboardEnabled()) + " §7· "
+                        + flagText("rewards", c.rewardsEnabled())));
+                out.add(Component.literal("§fAllowed versions: §7"
+                        + (p.allowedModVersions().isEmpty() ? "—" : String.join(", ", p.allowedModVersions()))));
+                out.add(Component.literal("§fAdmin: " + (p.admin() == null ? "§7unknown (login failed)"
+                        : p.admin() ? "§ayes" : "§cno")));
+            }
+            runsReply(source, out);
+        });
+        return 1;
+    }
+
+    /** Admin: everyone with IQ open (heartbeat in the last 5 minutes); hover a name for its version. */
+    private static int iqOnline(@NotNull FabricClientCommandSource source) {
+        runsAsync(source, RunsClient.INSTANCE.online(), reply -> {
+            if (reply.status() != 200) {
+                runsReply(source, reply.status() == 403 ? "§cOnly IQ admins can see this." : runsFailure("Online list", reply));
+                return;
+            }
+            com.google.gson.JsonObject body = reply.body();
+            int total = body.has("total") ? body.get("total").getAsInt() : 0;
+            List<Component> out = new ArrayList<>();
+            out.add(Component.literal(RUNS_PREFIX + "§f" + total + " §7" + (total == 1 ? "player" : "players") + " with IQ online §8(last 5 min)"));
+            net.minecraft.network.chat.MutableComponent names = Component.empty();
+            int i = 0;
+            for (com.google.gson.JsonElement el : body.getAsJsonArray("players")) {
+                com.google.gson.JsonObject p = el.getAsJsonObject();
+                String name = p.get("name").getAsString();
+                String version = p.has("version") && !p.get("version").isJsonNull() ? p.get("version").getAsString() : "unknown version";
+                long ago = p.has("seenSecondsAgo") ? p.get("seenSecondsAgo").getAsLong() : 0;
+                if (i++ > 0) names.append(Component.literal(", ").withStyle(s -> s.withColor(0xAAAAAA)));
+                String hover = version + "\nSeen " + (ago < 60 ? ago + "s" : (ago / 60) + "m") + " ago";
+                names.append(Component.literal(name).withStyle(s -> s.withColor(0xFFFFFF)
+                        .withHoverEvent(new net.minecraft.network.chat.HoverEvent.ShowText(Component.literal(hover)))));
+            }
+            if (i > 0) out.add(names);
+            if (total > i) out.add(Component.literal("§7...and " + (total - i) + " more"));
+            runsReply(source, out);
+        });
+        return 1;
+    }
+
+    /** Runs the handler on the reply; any exception (thrown or from the future) becomes a chat error line. */
+    private static <T> void runsAsync(@NotNull FabricClientCommandSource source, @NotNull java.util.concurrent.CompletableFuture<T> future,
+                                      @NotNull java.util.function.Consumer<T> handler) {
+        future.whenComplete((value, error) -> {
+            Throwable failure = error;
+            if (failure == null) {
+                try {
+                    handler.accept(value);
+                    return;
+                } catch (Throwable t) {
+                    failure = t;
+                }
+            }
+            if (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) failure = failure.getCause();
+            String msg = failure.getMessage() != null ? failure.getMessage() : failure.getClass().getSimpleName();
+            if (msg.length() > 80) msg = msg.substring(0, 80);
+            runsReply(source, "§cSomething went wrong: " + msg);
+        });
+    }
+
+    private static String flagText(String name, boolean on) {
+        return (on ? "§a" : "§c") + name + (on ? " ✔" : " ✘");
+    }
+
+    private static String runsFailure(@NotNull String what, @NotNull RunsClient.Reply reply) {
+        String detail = "";
+        if (reply.body().has("error") && reply.body().get("error").isJsonPrimitive()) {
+            detail = reply.body().get("error").getAsString();
+            if (reply.body().has("reason") && reply.body().get("reason").isJsonPrimitive()) {
+                detail += ": " + reply.body().get("reason").getAsString();
+            }
+        }
+        String http = reply.status() == RunsText.NETWORK_ERROR ? "network error" : "HTTP " + reply.status();
+        return "§c" + what + " failed: " + http + (detail.isEmpty() ? "" : " (" + detail + ")");
+    }
+
+    /** One chat line ("Test run · 50.00s · Verified") whose hover is the run detail. */
+    private static void runsCard(@NotNull FabricClientCommandSource source, @NotNull com.google.gson.JsonObject detail) {
+        Component line;
+        try {
+            RunHover.RunData run = RunHover.fromDetail(detail);
+            var colors = RunsFormat.Live.INSTANCE;
+            String label = run.test() ? "Test run" : "Run #" + (detail.has("id") && detail.get("id").isJsonPrimitive()
+                    ? detail.get("id").getAsString() : "?");
+            String time = run.officialMs() >= 0
+                    ? colors.overall(run.officialMs() / 1000.0) + RunsFormat.secs(run.officialMs()) + "s" : "§7no official time";
+            String status = run.status();
+            Component hover = RunHover.build(run, colors, java.time.ZoneId.systemDefault());
+            line = Component.literal(RUNS_PREFIX + "§f" + label + " §8· " + time + " §8· "
+                            + RunsFormat.statusColor(status) + RunsFormat.statusWord(status))
+                    .withStyle(s -> s.withHoverEvent(new HoverEvent.ShowText(hover)));
+        } catch (RuntimeException e) {
+            runsReply(source, "§cCould not render run details.");
+            return;
+        }
+        runsReply(source, List.of(line));
+    }
+
+    private static int runsLeaderboard(@NotNull FabricClientCommandSource source, @NotNull String period) {
+        if (!net.iqaddons.mod.runs.WrSettings.enabled()) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cKuudra Leaderboard is turned off in the config."));
+            return 0;
+        }
+        net.iqaddons.mod.runs.RunRecorder.learnTabListColors(); // client thread: rank colors of players in the lobby
+        runsAsync(source, RunsClient.INSTANCE.leaderboard(period), reply -> {
+            if (reply.status() == 200) {
+                runsReply(source, LeaderboardView.lines(period, reply.body(), RunsFormat.Live.INSTANCE,
+                        java.time.ZoneId.systemDefault()));
+            } else if (reply.status() == 503) {
+                runsReply(source, "§cThe leaderboard is not available right now.");
+            } else {
+                runsReply(source, runsFailure("Leaderboard", reply));
+            }
+        });
+        return 1;
+    }
+
+    /** /iq points [player]: Power Ranking profile of this account, or of a ranked player by name. */
+    private static int runsPoints(@NotNull FabricClientCommandSource source, String name) {
+        if (!net.iqaddons.mod.runs.WrSettings.enabled()) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cKuudra Leaderboard is turned off in the config."));
+            return 0;
+        }
+        if (!net.iqaddons.mod.runs.WrSettings.powerRanking()) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cPower Ranking is turned off in the Kuudra Leaderboard config."));
+            return 0;
+        }
+        if (name == null) {
+            java.util.UUID self = mc.getUser().getProfileId();
+            if (self == null) return 0;
+            showPoints(source, self.toString(), true);
+            return 1;
+        }
+        if (!name.matches("[A-Za-z0-9_]{2,16}")) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cThat isn't a Minecraft name."));
+            return 0;
+        }
+        runsAsync(source, RunsClient.INSTANCE.searchPlayers(name), reply -> {
+            String uuid = reply.status() == 200 ? net.iqaddons.mod.runs.ProfileText.uuidOf(reply.body(), name) : null;
+            if (reply.status() == 503) runsReply(source, "§cThe Power Ranking is not available right now.");
+            else if (reply.status() != 200) runsReply(source, runsFailure("Player search", reply));
+            else if (uuid == null) runsReply(source, "§7" + name + " has no runs on the IQ leaderboard yet.");
+            else showPoints(source, uuid, false);
+        });
+        return 1;
+    }
+
+    private static void showPoints(@NotNull FabricClientCommandSource source, @NotNull String uuid, boolean self) {
+        runsAsync(source, RunsClient.INSTANCE.player(uuid), reply -> {
+            if (reply.status() == 200) runsReply(source, net.iqaddons.mod.runs.ProfileText.points(reply.body()));
+            else if (reply.status() == 404) runsReply(source, self ? "§7You have no runs or points yet. Go get a top 10!" : "§7No runs or points yet.");
+            else if (reply.status() == 503) runsReply(source, "§cThe Power Ranking is not available right now.");
+            else runsReply(source, runsFailure("Points", reply));
+        });
+    }
+
+    /** /iq profile [player]: Power Ranking, personal best, total runs and the player stats. */
+    private static int runsProfile(@NotNull FabricClientCommandSource source, String name) {
+        if (!net.iqaddons.mod.runs.WrSettings.enabled()) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cKuudra Leaderboard is turned off in the config."));
+            return 0;
+        }
+        if (name == null) {
+            java.util.UUID self = mc.getUser().getProfileId();
+            if (self == null) return 0;
+            showProfile(source, self.toString(), true);
+            return 1;
+        }
+        if (!name.matches("[A-Za-z0-9_]{2,16}")) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cThat isn't a Minecraft name."));
+            return 0;
+        }
+        runsAsync(source, RunsClient.INSTANCE.searchPlayers(name), reply -> {
+            String uuid = reply.status() == 200 ? net.iqaddons.mod.runs.ProfileText.uuidOf(reply.body(), name) : null;
+            if (reply.status() == 503) runsReply(source, "§cProfiles are not available right now.");
+            else if (reply.status() != 200) runsReply(source, runsFailure("Player search", reply));
+            else if (uuid == null) runsReply(source, "§7" + name + " has no runs tracked by IQ yet.");
+            else showProfile(source, uuid, false);
+        });
+        return 1;
+    }
+
+    private static void showProfile(@NotNull FabricClientCommandSource source, @NotNull String uuid, boolean self) {
+        runsAsync(source, RunsClient.INSTANCE.player(uuid), reply -> {
+            if (reply.status() == 200) runsReply(source, net.iqaddons.mod.runs.ProfileText.profile(reply.body()));
+            else if (reply.status() == 404) runsReply(source, self ? "§7Nothing tracked yet. Finish an Infernal with IQ and check again!" : "§7No runs tracked by IQ yet.");
+            else if (reply.status() == 503) runsReply(source, "§cProfiles are not available right now.");
+            else runsReply(source, runsFailure("Profile", reply));
+        });
+    }
+
+    /** /iq style [category|auto]: which held record's nick color and icon to show. */
+    private static int runsStyle(@NotNull FabricClientCommandSource source, String choice) {
+        if (!net.iqaddons.mod.runs.WrSettings.enabled()) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cKuudra Leaderboard is turned off in the config."));
+            return 0;
+        }
+        if (choice == null) {
+            runsAsync(source, RunsClient.INSTANCE.rewardState(), reply -> {
+                if (reply.status() == 200) runsReply(source, net.iqaddons.mod.runs.ProfileText.style(reply.body()));
+                else runsReply(source, runsFailure("Style", reply));
+            });
+            return 1;
+        }
+        runsAsync(source, RunsClient.INSTANCE.chooseReward("auto".equals(choice) ? null : choice), reply -> {
+            if (reply.status() == 200) {
+                runsReply(source, List.of(net.iqaddons.mod.runs.ProfileText.changed(reply.body())));
+                net.iqaddons.mod.manager.NickColorManager.INSTANCE.refreshNow();
+            } else if (reply.status() == 409) {
+                String label = Character.toUpperCase(choice.charAt(0)) + choice.substring(1);
+                runsReply(source, "§cYou don't hold the " + label + " record right now.");
+            } else if (reply.status() == 429) {
+                runsReply(source, "§cToo many changes. Try again later.");
+            } else {
+                runsReply(source, runsFailure("Style", reply));
+            }
+        });
+        return 1;
+    }
+
+    private static int runsCompletions(@NotNull FabricClientCommandSource source, @NotNull String period) {
+        if (!net.iqaddons.mod.runs.WrSettings.enabled()) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cKuudra Leaderboard is turned off in the config."));
+            return 0;
+        }
+        if (!net.iqaddons.mod.runs.WrSettings.completions()) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cCompletions is turned off in the Kuudra Leaderboard config."));
+            return 0;
+        }
+        runsAsync(source, RunsClient.INSTANCE.completions(period), reply -> {
+            if (reply.status() == 200) {
+                runsReply(source, LeaderboardView.completionLines(period, reply.body()));
+            } else if (reply.status() == 503) {
+                runsReply(source, "§cThe leaderboard is not available right now.");
+            } else {
+                runsReply(source, runsFailure("Completions", reply));
+            }
+        });
+        return 1;
+    }
+
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<FabricClientCommandSource> leaderboardCommand(@NotNull String name) {
+        var lb = literal(name)
+                .requires(src -> RunsClient.INSTANCE.config().leaderboardEnabled() || RunsClient.INSTANCE.isAdmin())
+                .executes(ctx -> runsLeaderboard(ctx.getSource(), "daily"));
+        for (String period : LeaderboardView.PERIODS) {
+            lb.then(literal(period).executes(ctx -> runsLeaderboard(ctx.getSource(), period)));
+        }
+        var completions = literal("completions").executes(ctx -> runsCompletions(ctx.getSource(), "daily"));
+        for (String period : LeaderboardView.COMPLETION_PERIODS) {
+            completions.then(literal(period).executes(ctx -> runsCompletions(ctx.getSource(), period)));
+        }
+        lb.then(completions);
+        lb.then(statsCommand("stats"));
+        return lb;
+    }
+
+    /** /iq lb stats [stat] and /iq stats [stat]: all-time player stats rankings. */
+    private static com.mojang.brigadier.builder.LiteralArgumentBuilder<FabricClientCommandSource> statsCommand(@NotNull String name) {
+        var stats = literal(name)
+                .requires(src -> RunsClient.INSTANCE.config().leaderboardEnabled() || RunsClient.INSTANCE.isAdmin())
+                .executes(ctx -> runsStats(ctx.getSource(), net.iqaddons.mod.runs.StatsView.STATS.getFirst()));
+        for (var stat : net.iqaddons.mod.runs.StatsView.STATS) {
+            stats.then(literal(stat.word()).executes(ctx -> runsStats(ctx.getSource(), stat)));
+        }
+        return stats;
+    }
+
+    private static int runsStats(@NotNull FabricClientCommandSource source, @NotNull net.iqaddons.mod.runs.StatsView.Stat stat) {
+        if (!net.iqaddons.mod.runs.WrSettings.enabled()) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cKuudra Leaderboard is turned off in the config."));
+            return 0;
+        }
+        if (!net.iqaddons.mod.runs.WrSettings.playerStats()) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cPlayer Stats is turned off in the Kuudra Leaderboard config."));
+            return 0;
+        }
+        runsAsync(source, RunsClient.INSTANCE.stats(stat.key()), reply -> {
+            if (reply.status() == 200) runsReply(source, net.iqaddons.mod.runs.StatsView.lines(stat, reply.body()));
+            else if (reply.status() == 503) runsReply(source, "§cThe stats are not available right now.");
+            else runsReply(source, runsFailure("Stats", reply));
+        });
+        return 1;
+    }
+
+    private static int runsSimulate(@NotNull FabricClientCommandSource source, double seconds, boolean verified) {
+        if (mc.player == null) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§cJoin a world first."));
+            return 0;
+        }
+        long totalMs = Math.round(seconds * 1000.0);
+        long now = System.currentTimeMillis();
+        var user = mc.getUser();
+        var payload = SimulatedRun.build(totalMs, now, RunRecorder.INSTANCE.lastParty(), user.getProfileId(),
+                user.getName(), RunRecorder.modVersion(), now);
+        source.sendFeedback(Component.literal(String.format(Locale.ROOT,
+                RUNS_PREFIX + "§7Simulated run sent (%.2fs)%s...", totalMs / 1000.0, verified ? " with SimBot" : "")));
+        runsAsync(source, RunsClient.INSTANCE.simulate(payload, verified), reply -> {
+            if (reply.status() == 200) runsCard(source, reply.body());
+            else runsReply(source, runsFailure("Simulation", reply));
+        });
+        return 1;
+    }
+
+    private static int runsView(@NotNull FabricClientCommandSource source, long id) {
+        runsAsync(source, RunsClient.INSTANCE.runDetail(id), reply -> {
+            if (reply.status() == 200) runsCard(source, reply.body());
+            else runsReply(source, runsFailure("Run lookup", reply));
+        });
+        return 1;
+    }
+
+    private static int runsLink(@NotNull FabricClientCommandSource source, @NotNull String rawCode) {
+        String code = RunsText.normalizeLinkCode(rawCode);
+        if (code == null) {
+            source.sendFeedback(Component.literal(RUNS_PREFIX + "§c" + RunsText.LINK_INVALID));
+            return 0;
+        }
+        source.sendFeedback(Component.literal(RUNS_PREFIX + "§7Linking your Discord account..."));
+        runsAsync(source, RunsClient.INSTANCE.link(code), reply -> {
+            String message = RunsText.linkMessage(reply.status());
+            if (message == null) runsReply(source, runsFailure("Link", reply));
+            else runsReply(source, (reply.status() == 200 ? "§a" : "§c") + message);
+        });
+        return 1;
+    }
+
+    private static int runsClearSims(@NotNull FabricClientCommandSource source) {
+        runsAsync(source, RunsClient.INSTANCE.clearSims(), reply -> {
+            if (reply.status() == 200) {
+                String n = reply.body().has("deleted") ? reply.body().get("deleted").getAsString() : "?";
+                runsReply(source, "§fDeleted §e" + n + "§f test run(s).");
+            } else {
+                runsReply(source, runsFailure("Clear", reply));
+            }
+        });
+        return 1;
     }
 
     private static int startKuudraDebugAtPlayer(@NotNull FabricClientCommandSource source) {
@@ -527,27 +966,11 @@ public class IQCommand {
     }
 
     private static @NotNull String getSupplyTimeColor(double seconds) {
-        long millis = (long) (seconds * 1000.0);
-        if (millis < 19000) return "§f§l";
-        if (millis < 20000) return "§5§l";
-        if (millis < 22600) return "§9§l";
-        if (millis < 25000) return "§a§l";
-        if (millis < 28000) return "§2§l";
-        if (millis < 32000) return "§e§l";
-        return "§c§l";
+        return RunsFormat.supplyTimeColor(seconds);
     }
 
     private static @NotNull String getPhaseSplitColor(@NotNull KuudraPhase phase) {
-        return switch (phase) {
-            case SUPPLIES -> net.iqaddons.mod.config.categories.KuudraGeneralConfig.SplitColorConfig.supplies.code();
-            case BUILD    -> net.iqaddons.mod.config.categories.KuudraGeneralConfig.SplitColorConfig.build.code();
-            case EATEN    -> net.iqaddons.mod.config.categories.KuudraGeneralConfig.SplitColorConfig.eaten.code();
-            case STUN     -> net.iqaddons.mod.config.categories.KuudraGeneralConfig.SplitColorConfig.stun.code();
-            case DPS      -> net.iqaddons.mod.config.categories.KuudraGeneralConfig.SplitColorConfig.dps.code();
-            case SKIP     -> net.iqaddons.mod.config.categories.KuudraGeneralConfig.SplitColorConfig.skip.code();
-            case BOSS     -> net.iqaddons.mod.config.categories.KuudraGeneralConfig.SplitColorConfig.boss.code();
-            default       -> "§f";
-        };
+        return RunsFormat.phaseSplitColor(phase);
     }
 
     private static @NotNull String formatSeconds(long millis) {
@@ -559,7 +982,7 @@ public class IQCommand {
             return "--/--/----";
         }
 
-        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("dd/MM/yyyy");
+        DateTimeFormatter formatter = DateTimeFormatter.ofPattern("MM/dd/yyyy");
         return formatter.format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()));
     }
 

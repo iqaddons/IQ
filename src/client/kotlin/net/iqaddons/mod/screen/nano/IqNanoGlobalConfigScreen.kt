@@ -29,6 +29,7 @@ import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -78,6 +79,16 @@ open class IqNanoGlobalConfigScreen(
     private var hoverTooltip: Pair<Rect, String>? = null
     private val choiceAnim = HashMap<String, Float>()
     private val choiceScroll = HashMap<String, Int>()
+    // Motion runs on real time, the same at any frame rate (see updateMotion).
+    private var lastFrameNanos = 0L
+    private var frameDt = 1f / 60f
+    private var smoothAmount = 1f
+    private var timedStep = 1f
+    private var scrollView = 0f
+    private var contentEnter = 1f
+    private var sidebarIndicatorY = Float.NaN
+    private val hoverAnim = HashMap<String, Float>()
+    private val toggleAnim = HashMap<String, Float>()
 
     override fun init() {
         IqNanoVg.prepare()
@@ -122,12 +133,14 @@ open class IqNanoGlobalConfigScreen(
         renderer.withOpacity(1f - exit * 0.35f) {
             renderer.fillRect(Rect(0f, 0f, sw, sh), Color.of(0f, 0f, 0f, 0.62f))
         }
-        val scaleIn = 0.965f + 0.035f * openProgress
-        val closeScale = 1f - 0.025f * exit
-        renderer.withOpacity((openProgress * (1f - exit)).coerceIn(0f, 1f)) {
+        val open = easeOut(openProgress)
+        val exitEased = easeInOut(exit)
+        val scaleIn = 0.975f + 0.025f * open
+        val closeScale = 1f - 0.02f * exitEased
+        renderer.withOpacity((open * (1f - exitEased)).coerceIn(0f, 1f)) {
             renderer.withTransform(
                 dx = panel.centerX * (1f - scaleIn * closeScale),
-                dy = panel.centerY * (1f - scaleIn * closeScale) + (1f - openProgress) * 12f - exit * 5f,
+                dy = panel.centerY * (1f - scaleIn * closeScale) + (1f - open) * 8f - exitEased * 4f,
                 sx = scaleIn * closeScale,
                 sy = scaleIn * closeScale,
             ) {
@@ -148,7 +161,13 @@ open class IqNanoGlobalConfigScreen(
                 drawSidebar(renderer, Rect(panel.x, panel.y, sidebarW, panel.height))
                 drawHeader(renderer, Rect(panel.x + sidebarW, panel.y, panel.width - sidebarW, 46f))
                 sectionContent = Rect(panel.x + sidebarW + 14f, panel.y + 54f, panel.width - sidebarW - 22f, panel.height - 55f)
-                drawSection(renderer, sectionContent)
+                // Section switch: the new list fades in and settles a few pixels up.
+                val enter = easeOut(contentEnter)
+                renderer.withOpacity(enter) {
+                    renderer.withTransform(dy = (1f - enter) * 7f) {
+                        drawSection(renderer, sectionContent)
+                    }
+                }
                 drawAnimatedBorder(renderer, panel)
                 hoverTooltip?.let { drawTooltip(renderer, it.first, it.second) }
             }
@@ -156,61 +175,94 @@ open class IqNanoGlobalConfigScreen(
     }
 
     private fun drawSidebar(r: Renderer2D, rect: Rect) {
-        val tex = IqNanoVg.textures.textureFor(brandIconPath())
-        val headerCenterY = rect.y + 24f
-        val logo = Rect(rect.x + 16f, headerCenterY - 13f, 26f, 26f)
-        if (tex != null) r.backend.drawImage(tex, logo, null, CornerRadius.uniform(7f))
-        val logoPulse = if (isSharedAnimationsEnabled()) pulse(0.10f, 1.0f) else 0f
-        r.strokeRect(logo.inset(-2.0f), brandDetailAccent().withAlpha(0.22f + logoPulse), 1.45f, CornerRadius.uniform(8.7f))
-        r.strokeRect(logo.inset(-0.8f), Color.fromHex("#FFFFFF").withAlpha(0.10f), 0.75f, CornerRadius.uniform(7.6f))
+        val iconPath = brandIconPath()
+        // Brand: logo, then the name and a lighter "Config Hub" on one line, like the main config screen.
+        val headerCenterY = rect.y + 23f
+        val logo = Rect(rect.x + 15f, headerCenterY - 11f, 22f, 22f)
+        r.imageResource(iconPath, logo, null, CornerRadius.uniform(6f))
         if (logo.inset(-2f).contains(mouseXf, mouseYf)) hoverTooltip = logo to brandTooltip()
         val brandX = logo.right + 8f
-        drawBrandTitle(r, brandName(), brandX, headerCenterY - 12.8f, 15.6f)
-        r.text("CONFIG HUB", brandX + 0.4f, headerCenterY + 3.7f, 8.4f, brandSubtitleColor(), semi())
-        var y = rect.y + 58f
-        Section.entries.forEach {
-            val row = Rect(rect.x + 11f, y, rect.width - 22f, 19f)
+        val brand = brandName()
+        val brandSize = 13.5f
+        r.text(brand, brandX, headerCenterY - brandSize * 0.47f, brandSize, text(), bold())
+        val subSize = 10.5f
+        r.text("Config Hub", brandX + r.textWidth(brand, brandSize, bold()) + 4f, headerCenterY - brandSize * 0.47f + (brandSize - subSize) * 0.78f, subSize, muted(), fontMedium())
+
+        val listTop = rect.y + 54f
+        val rowStep = 21.5f
+        val activeIndex = Section.entries.indexOf(section)
+        val target = activeIndex * rowStep
+        sidebarIndicatorY = if (sidebarIndicatorY.isNaN()) target else approach(sidebarIndicatorY, target, smoothAmount)
+        if (kotlin.math.abs(sidebarIndicatorY - target) < 0.05f) sidebarIndicatorY = target
+        r.fillRect(Rect(rect.x + 11f, listTop + sidebarIndicatorY, rect.width - 22f, 19f), accent().withAlpha(0.20f), CornerRadius.uniform(5f))
+        Section.entries.forEachIndexed { index, it ->
+            val row = Rect(rect.x + 11f, listTop + index * rowStep, rect.width - 22f, 19f)
             val active = it == section
-            if (active || row.contains(mouseXf, mouseYf)) {
-                r.fillRect(row, accent().withAlpha(if (active) 0.36f else 0.14f), CornerRadius.uniform(4f))
-                r.fillRect(Rect(row.x, row.y, 4f, row.height), accent(), CornerRadius.uniform(2f))
-                r.strokeRect(row, accent().withAlpha(if (active) 0.30f else 0.12f), 1f, CornerRadius.uniform(4f))
+            val hover = row.contains(mouseXf, mouseYf)
+            if (hover && !active) r.fillRect(row, Color.of(1f, 1f, 1f, 0.04f), CornerRadius.uniform(5f))
+            r.text(it.title, row.x + 10f, row.y + 6.0f, 9.2f, if (active) text() else muted().lerp(text(), if (hover) 0.55f else 0f), semi())
+            hits += Hit(row) {
+                if (section != it) {
+                    section = it
+                    jumpScroll(0f)
+                    contentEnter = 0f
+                    openChoice = null
+                }
             }
-            r.text(it.title, row.x + 10f, row.y + 6.0f, 9.2f, if (active) text() else muted(), semi())
-            hits += Hit(row) { section = it; scroll = 0f }
-            y += 25f
         }
 
-        val reset = Rect(rect.x + 18f, rect.bottom - 48f, rect.width - 36f, 22f)
+        // On short windows the version line gives its space to the list, so the button never covers a section.
+        val listEnd = listTop + Section.entries.size * rowStep + 6f
+        val roomy = rect.bottom - 52f >= listEnd
+        val reset = Rect(rect.x + 11f, if (roomy) rect.bottom - 52f else max(listEnd, rect.bottom - 32f), rect.width - 22f, 22f)
         resetDefaultsButton(r, reset) { resetHubConfigDefaults() }
+        if (roomy) r.text("Modrinth v${IqNanoConfigScreen.modVersion()}", rect.centerX, rect.bottom - 19f, 7.6f, muted().withAlpha(0.42f), fontMedium(), TextAlign.CENTER)
     }
 
     private fun drawPanelBackground(r: Renderer2D, rect: Rect) {
         val path = brandBackgroundPath() ?: return
-        val tex = IqNanoVg.textures.textureFor(path) ?: return
+        if (path.isBlank()) return
         val radius = CornerRadius.uniform(10f)
         r.withClip(rect) {
             r.withOpacity(0.18f) {
-                r.backend.drawImage(tex, rect, null, radius)
+                r.imageResource(path, rect, null, radius)
             }
             r.fillRect(rect, panelEnd().withAlpha(0.22f), radius)
         }
     }
 
     private fun drawHeader(r: Renderer2D, rect: Rect) {
-        r.text(section.title, rect.x + 22f, rect.y + 9f, 13.5f, text(), bold())
-        r.text(section.subtitle, rect.x + 22f, rect.y + 26f, 9.5f, muted(), regular())
-        iconButton(r, Rect(rect.right - 52f, rect.y + 14f, 18f, 18f), "chevron-left", "Back to ${brandName()} Config") {
+        r.text(section.title, rect.x + 14f, rect.y + 11f, 11.5f, text(), bold())
+        r.text(section.subtitle, rect.x + 14f, rect.y + 25.5f, 8.2f, muted(), regular())
+        val size = 20f
+        val buttonY = rect.y + (45f - size) / 2f
+        ghostIconButton(r, Rect(rect.right - 10f - size, buttonY, size, size), "close", "close", "Close") { onClose() }
+        ghostIconButton(r, Rect(rect.right - 12f - size * 2f, buttonY, size, size), "back", "chevron-left", "Back to ${brandName()} Config") {
             resetDefaultsConfirmUntil = 0f
             (parent as? IqNanoConfigScreen)?.animateReturnFromHub()
             minecraft?.gui?.setScreen(parent)
         }
-        iconButton(r, Rect(rect.right - 29f, rect.y + 14f, 18f, 18f), "close", "Close Config Hub") { onClose() }
-        r.fillRect(Rect(rect.x, rect.bottom - 1f, rect.width, 1f), accent().withAlpha(0.60f))
+    }
+
+    /** Hover amount for a control, eased over time; reads the same in every frame rate. */
+    private fun hoverOf(id: String, hovered: Boolean): Float {
+        val next = approach(hoverAnim[id] ?: 0f, if (hovered) 1f else 0f, (smoothAmount * 1.6f).coerceAtMost(1f))
+        hoverAnim[id] = next
+        return next
+    }
+
+    /** Borderless square icon button: muted icon, a soft backdrop on hover. Same as the main config header. */
+    private fun ghostIconButton(r: Renderer2D, rect: Rect, id: String, icon: String, tooltip: String?, action: () -> Unit) {
+        val hovered = rect.contains(mouseXf, mouseYf)
+        val h = hoverOf("ghost:$id", hovered)
+        if (h > 0.01f) r.fillRect(rect, Color.of(1f, 1f, 1f, 0.07f * h), CornerRadius.uniform(5f))
+        r.icon(icon, rect.inset(rect.width * 0.27f), muted().lerp(text(), 0.25f + 0.75f * h))
+        if (hovered && !tooltip.isNullOrBlank()) hoverTooltip = rect to tooltip
+        hits += Hit(rect, action)
     }
 
     private fun drawSection(r: Renderer2D, rect: Rect) {
-        var y = rect.y - scroll
+        var y = rect.y - scrollView
         val rows = when (section) {
             Section.GUI -> listOf(
                 Row.Choice("GUI Theme", "Choose the IQ config color palette", THEMES, themeIndex) { themeIndex = it },
@@ -263,51 +315,68 @@ open class IqNanoGlobalConfigScreen(
         r.withClip(rect) {
             rows.forEach { row ->
                 if (row is Row.Choice) {
-                    choiceAnim[row.title] = approach(choiceAnim[row.title] ?: if (openChoice?.title == row.title) 1f else 0f, if (openChoice?.title == row.title) 1f else 0f, animationAmount())
+                    choiceAnim[row.title] = approach(choiceAnim[row.title] ?: if (openChoice?.title == row.title) 1f else 0f, if (openChoice?.title == row.title) 1f else 0f, smoothAmount)
+                }
+                if (row is Row.Toggle) {
+                    val target = if (row.value) 1f else 0f
+                    toggleAnim[row.title] = stepTo(toggleAnim[row.title] ?: target, target, timedStep)
                 }
                 val rowH = rowHeight(row)
                 val rr = Rect(rect.x, y, rect.width - 18f, rowH)
                 if (rr.bottom >= rect.y && rr.y <= rect.bottom) drawRow(r, rr, row)
-                y += rowH + 7f
+                y += rowH + 5.5f
             }
         }
         drawOpenChoice(r, rect)
-        maxScroll = (y + scroll + 4f - rect.y - rect.height).coerceAtLeast(0f)
+        maxScroll = (y + scrollView + 4f - rect.y - rect.height).coerceAtLeast(0f)
         scroll = scroll.coerceIn(0f, maxScroll)
+        scrollView = scrollView.coerceIn(0f, maxScroll)
         if (maxScroll > 0f) {
-            val track = Rect(rect.right - 5f, rect.y, 3f, rect.height)
-            val thumbH = max(34f, rect.height * (rect.height / (rect.height + maxScroll)))
-            val thumbY = rect.y + (rect.height - thumbH) * (scroll / maxScroll)
-            r.fillRect(track, Color.of(1f, 1f, 1f, 0.06f), CornerRadius.uniform(2f))
+            val track = Rect(rect.right - 4f, rect.y + 2f, 2.5f, rect.height - 4f)
+            val thumbH = max(30f, track.height * (track.height / (track.height + maxScroll)))
+            val thumbY = track.y + (track.height - thumbH) * (scrollView / maxScroll)
             val thumb = Rect(track.x, thumbY, track.width, thumbH)
-            r.fillRect(thumb, accent(), CornerRadius.uniform(2f))
+            val barHover = track.inset(-5f).contains(mouseXf, mouseYf) || draggingScrollbar
+            r.fillRect(track, Color.of(1f, 1f, 1f, 0.04f), CornerRadius.uniform(1.25f))
+            r.fillRect(thumb, accent().withAlpha(if (barHover) 0.95f else 0.62f), CornerRadius.uniform(1.25f))
             scrollbarHit = ScrollbarHit(track.inset(-5f), thumb.inset(-5f))
         }
     }
 
     private fun drawRow(r: Renderer2D, rect: Rect, row: Row) {
         val hover = isMouseInSection() && rect.contains(mouseXf, mouseYf) && !isMouseOverChoiceDropdown()
-        r.fillRect(rect, surface().withAlpha(if (hover) 0.78f else 0.62f), CornerRadius.uniform(4f))
-        r.strokeRect(rect, border().withAlpha(if (hover) 0.50f else 0.18f), 1f, CornerRadius.uniform(4f))
-        r.text(row.title, rect.x + 18f, rect.y + 7f, 10.5f, text(), semi())
-        val textX = rect.x + 18f
+        // Same card as the main config screen: quiet fill, faint border, a light lift on hover.
+        val h = hoverOf("row:${row.title}", hover)
+        val radius = CornerRadius.uniform(5f)
+        r.fillRect(rect, surface().withAlpha(0.66f), radius)
+        if (h > 0.01f) r.fillRect(rect, Color.of(1f, 1f, 1f, 0.028f * h), radius)
+        r.strokeRect(rect, border().withAlpha(0.11f + 0.14f * h), 1f, radius)
+        val textX = rect.x + 16f
+        val lines = rowDescriptionLines(row)
+        val titleSize = 9.0f
+        val descSize = 7.7f
+        val descLineH = 8.3f
+        val blockHeight = titleSize + if (lines.isNotEmpty()) 3.1f + lines.size * descLineH else 0f
+        val titleY = rect.centerY - blockHeight / 2f + 0.4f
+        r.text(row.title, textX, titleY, titleSize, text(), semi())
         val descriptionMaxW = (controlLeft(r, rect, row) - textX - 14f).coerceAtLeast(80f)
-        rowDescriptionLines(row).forEachIndexed { index, line ->
-            r.text(fitText(r, line, descriptionMaxW, 8.4f, regular()), textX, rect.y + 22f + index * 9.7f, 8.4f, muted(), regular())
+        lines.forEachIndexed { index, line ->
+            r.text(fitText(r, line, descriptionMaxW, descSize, regular()), textX, titleY + 12.4f + index * descLineH, descSize, muted(), regular())
         }
         when (row) {
             is Row.Toggle -> {
-                val tr = Rect(rect.right - 54f, rect.centerY - 7.5f, 31f, 15f)
-                drawToggle(r, tr, row.value)
-                hits += Hit(tr) { row.set(!row.value); save() }
+                val tr = Rect(rect.right - 57f, rect.centerY - 6.75f, 28f, 13.5f)
+                drawToggle(r, tr, easeInOut(toggleAnim[row.title] ?: if (row.value) 1f else 0f))
+                hits += Hit(tr.inset(-6f)) { row.set(!row.value); save() }
             }
             is Row.Slider -> {
-                val bar = Rect(rect.right - 160f, rect.centerY - 5.5f, 106f, 11f)
+                val barW = sliderWidth(rect)
+                val bar = Rect(rect.right - 54f - barW, rect.centerY - 2.5f, barW, 5f)
                 val t = ((row.value - row.min) / (row.max - row.min)).toFloat().coerceIn(0f, 1f)
-                r.fillRect(bar, sliderTrack(), CornerRadius.uniform(5f))
-                r.fillRect(Rect(bar.x, bar.y, bar.width * t, bar.height), accent(), CornerRadius.uniform(5f))
-                r.fillRect(Rect(bar.x + bar.width * t - 3f, bar.y - 2f, 6f, bar.height + 4f), knob(), CornerRadius.uniform(3f))
-                r.text("%.2f".format(row.value), rect.right - 28f, rect.centerY - 4.5f, 9f, text(), semi(), TextAlign.CENTER)
+                r.fillRect(bar, sliderTrack(), CornerRadius.uniform(2.5f))
+                r.fillRect(Rect(bar.x, bar.y, bar.width * t, bar.height), accent(), CornerRadius.uniform(2.5f))
+                r.fillRect(Rect(bar.x + bar.width * t - 2.5f, bar.y - 3f, 5f, bar.height + 6f), knob(), CornerRadius.uniform(2.5f))
+                r.text(String.format(Locale.ROOT, "%.2f", row.value), rect.right - 28f, rect.centerY - 7.6f * 0.47f, 7.6f, text(), semi(), TextAlign.CENTER)
                 val hit = SliderHit(bar.inset(-5f), row.min, row.max, row.set)
                 sliderHits += hit
                 hits += Hit(hit.rect) { updateSlider(hit, mouseXf) }
@@ -319,8 +388,8 @@ open class IqNanoGlobalConfigScreen(
             }
             is Row.Choice -> {
                 val value = row.options.getOrNull(row.index)?.orEmpty() ?: ""
-                val btnW = (r.textWidth(value.uppercase(), 7.6f, semi()) + 30f).coerceIn(76f, 156f)
-                val btn = Rect(rect.right - btnW - 28f, rect.centerY - 9f, btnW, 18f)
+                val btnW = (r.textWidth(prettyOption(value), 7.6f, semi()) + 30f).coerceIn(68f, 156f)
+                val btn = Rect(rect.right - btnW - 28f, rect.centerY - 8f, btnW, 16f)
                 choiceButton(r, btn, row, value)
                 choiceHits += ChoiceHit(row, btn)
             }
@@ -329,12 +398,12 @@ open class IqNanoGlobalConfigScreen(
 
     private fun controlLeft(r: Renderer2D, rect: Rect, row: Row): Float =
         when (row) {
-            is Row.Toggle -> rect.right - 54f
-            is Row.Slider -> rect.right - 160f
+            is Row.Toggle -> rect.right - 57f
+            is Row.Slider -> rect.right - 54f - sliderWidth(rect)
             is Row.Button -> rect.right - 78f
             is Row.Choice -> {
                 val value = row.options.getOrNull(row.index)?.orEmpty() ?: ""
-                val btnW = (r.textWidth(value.uppercase(), 7.6f, semi()) + 30f).coerceIn(76f, 156f)
+                val btnW = (r.textWidth(prettyOption(value), 7.6f, semi()) + 30f).coerceIn(68f, 156f)
                 rect.right - btnW - 28f
             }
         }
@@ -356,33 +425,33 @@ open class IqNanoGlobalConfigScreen(
         row.description.split('\n').map { it.trim() }.filter { it.isNotBlank() }
 
     private fun rowHeight(row: Row): Float =
-        39f + (rowDescriptionLines(row).size - 1).coerceAtLeast(0) * 10f
+        (28f + rowDescriptionLines(row).size * 8.3f).coerceAtLeast(34f)
 
-    private fun iconButton(r: Renderer2D, rect: Rect, icon: String, tooltip: String? = null, action: () -> Unit) {
-        val hover = rect.contains(mouseXf, mouseYf)
-        r.fillRect(rect, buttonSurface().withAlpha(if (hover) 0.82f else 0.46f), CornerRadius.uniform(4f))
-        r.strokeRect(rect, accent().withAlpha(if (hover) 0.78f else 0.42f), 1f, CornerRadius.uniform(4f))
-        r.icon(icon, rect.inset(rect.width * 0.27f), text())
-        if (hover && !tooltip.isNullOrBlank()) hoverTooltip = rect to tooltip
-        hits += Hit(rect, action)
-    }
+    /** Narrow panels get a shorter slider so it never runs into the title. */
+    private fun sliderWidth(rect: Rect): Float = (rect.width * 0.24f).coerceIn(56f, 106f)
+
+    /** "THUNDER" reads as "Thunder"; mixed-case values are shown as they are. */
+    private fun prettyOption(value: String): String =
+        if (value.length > 1 && value == value.uppercase()) value.lowercase().replaceFirstChar { it.uppercase() } else value
+
 
     private fun drawTooltip(r: Renderer2D, source: Rect, text: String) {
         val flag = text == BRAZIL_TOOLTIP_TEXT
         val lines = text.lines().filter { it.isNotBlank() }.take(5)
         val textW = lines.maxOfOrNull { r.textWidth(it, 7.8f, regular()) } ?: 0f
-        val w = (textW + 18f + if (flag) 19f else 0f).coerceIn(80f, 230f)
-        val h = (12f + lines.size * 10f).coerceAtLeast(22f)
+        // Sized to the text: a one-word tooltip gets a small box.
+        val w = (textW + 14f + if (flag) 19f else 0f).coerceAtMost(230f)
+        val h = 9f + lines.size * 9f
         val x = (mouseXf + 12f).coerceAtMost(width.toFloat() - w - 8f)
         val y = if (mouseYf + h + 12f < height) mouseYf + 10f else mouseYf - h - 10f
         val rect = Rect(x, y.coerceAtLeast(8f), w, h)
-        r.backend.boxShadow(rect, CornerRadius.uniform(5f), 14f, -3f, Color.of(0f, 0f, 0f, 0.72f))
-        r.fillRect(rect, modalSurface().withAlpha(0.96f), CornerRadius.uniform(5f))
-        r.strokeRect(rect, accent().withAlpha(0.42f), 1f, CornerRadius.uniform(5f))
+        r.backend.boxShadow(rect, CornerRadius.uniform(4f), 10f, -3f, Color.of(0f, 0f, 0f, 0.6f))
+        r.fillRect(rect, modalSurface().withAlpha(0.97f), CornerRadius.uniform(4f))
+        r.strokeRect(rect, Color.of(1f, 1f, 1f, 0.10f), 1f, CornerRadius.uniform(4f))
         lines.forEachIndexed { index, line ->
-            r.text(line, rect.x + 9f, rect.y + 7f + index * 10f, 7.8f, muted(), regular())
+            r.text(line, rect.x + 7f, rect.y + 5f + index * 9f, 7.8f, text().withAlpha(0.88f), regular())
         }
-        if (flag) drawBrazilFlag(r, Rect(rect.x + 9f + textW + 6f, rect.y + 6.5f, 13f, 9f))
+        if (flag) drawBrazilFlag(r, Rect(rect.x + 7f + textW + 6f, rect.y + 4.5f, 13f, 9f))
     }
 
     private fun drawBrazilFlag(r: Renderer2D, rect: Rect) {
@@ -400,32 +469,37 @@ open class IqNanoGlobalConfigScreen(
     }
 
     private fun smallButton(r: Renderer2D, rect: Rect, label: String) {
-        val hover = rect.contains(mouseXf, mouseYf)
-        r.fillRect(rect, buttonSurface().withAlpha(if (hover) 0.78f else 0.58f), CornerRadius.uniform(4f))
-        r.strokeRect(rect, accent().withAlpha(if (hover) 0.78f else 0.56f), 1f, CornerRadius.uniform(4f))
-        r.text(label.uppercase(), rect.centerX, rect.y + 5.2f, 7.8f, text(), bold(), TextAlign.CENTER)
+        val hover = isMouseInSection() && rect.contains(mouseXf, mouseYf)
+        val radius = CornerRadius.uniform(4.5f)
+        r.fillRect(rect, Color.of(1f, 1f, 1f, if (hover) 0.09f else 0.05f), radius)
+        r.strokeRect(rect, Color.of(1f, 1f, 1f, if (hover) 0.16f else 0.09f), 1f, radius)
+        r.text(label, rect.centerX, rect.centerY - 7.6f * 0.47f, 7.6f, if (hover) text() else text().withAlpha(0.85f), semi(), TextAlign.CENTER)
     }
 
     private fun resetDefaultsButton(r: Renderer2D, rect: Rect, action: () -> Unit) {
         val hover = rect.contains(mouseXf, mouseYf)
         val armed = resetDefaultsConfirmUntil > time
         val remaining = (resetDefaultsConfirmUntil - time).coerceAtLeast(0f)
-        val pulse = ((sin(time * 7.5f) + 1f) * 0.5f)
-        val label = if (armed) "CONFIRM RESET ${ceil(remaining).toInt().coerceIn(1, 3)}" else "RESET DEFAULTS"
-        val fillAlpha = when {
-            armed -> 0.42f + pulse * 0.18f
-            hover -> 0.76f
-            else -> 0.50f
+        val label = if (armed) "Click again to reset (${ceil(remaining).toInt().coerceIn(1, 3)})" else "Reset defaults"
+        // Same neutral button as "Edit HUD"; it only takes the accent while it waits for the confirming click.
+        val h = hoverOf("reset-defaults", hover)
+        val radius = CornerRadius.uniform(5f)
+        if (armed) {
+            r.fillRect(rect, accent().withAlpha(0.18f + 0.06f * h), radius)
+            r.strokeRect(rect, accent().withAlpha(0.45f), 1f, radius)
+        } else {
+            r.fillRect(rect, Color.of(1f, 1f, 1f, 0.045f + 0.04f * h), radius)
+            r.strokeRect(rect, Color.of(1f, 1f, 1f, 0.08f + 0.07f * h), 1f, radius)
         }
-        val strokeAlpha = when {
-            armed -> 0.74f + pulse * 0.18f
-            hover -> 0.78f
-            else -> 0.58f
-        }
-        r.fillRect(rect, (if (armed) accent() else buttonSurface()).withAlpha(fillAlpha), CornerRadius.uniform(7f))
-        r.strokeRect(rect, accent().withAlpha(strokeAlpha), if (armed) 1.15f else 1f, CornerRadius.uniform(7f))
-        if (armed) r.strokeRect(rect.inset(-2f), accent().withAlpha(0.10f + pulse * 0.12f), 1f, CornerRadius.uniform(9f))
-        r.text(fitText(r, label, rect.width - 12f, 8.2f, bold()), rect.centerX, rect.y + 7.4f, 8.2f, text(), bold(), TextAlign.CENTER)
+        val size = 8.8f
+        val iconSize = 9f
+        val gap = 5.5f
+        val shown = fitText(r, label, rect.width - 30f, size, semi())
+        val total = iconSize + gap + r.textWidth(shown, size, semi())
+        val x = rect.centerX - total / 2f
+        val color = if (armed) text() else muted().lerp(text(), 0.65f + 0.35f * h)
+        r.icon("rotate-ccw", Rect(x, rect.centerY - iconSize / 2f, iconSize, iconSize), color)
+        r.text(shown, x + iconSize + gap, rect.centerY - size * 0.47f, size, color, semi())
         if (hover) {
             hoverTooltip = rect to if (armed) {
                 "Click again within 3 seconds to restore all Config Hub settings to defaults"
@@ -444,15 +518,16 @@ open class IqNanoGlobalConfigScreen(
     }
 
     private fun choiceButton(r: Renderer2D, rect: Rect, row: Row.Choice, value: String) {
-        val hover = rect.contains(mouseXf, mouseYf)
+        val hover = isMouseInSection() && rect.contains(mouseXf, mouseYf)
         val active = openChoice?.title == row.title
-        r.fillRect(rect, buttonSurface().withAlpha(if (hover || active) 0.94f else 0.78f), CornerRadius.uniform(4f))
-        r.strokeRect(rect, accent().withAlpha(if (active) 0.58f else if (hover) 0.42f else 0.18f), 1f, CornerRadius.uniform(4f))
-        r.text(value.uppercase(), rect.centerX - 4f, rect.y + 4.8f, 7.6f, text(), semi(), TextAlign.CENTER)
-        val progress = choiceAnim[row.title] ?: if (active) 1f else 0f
+        val radius = CornerRadius.uniform(4.5f)
+        r.fillRect(rect, Color.of(1f, 1f, 1f, if (hover || active) 0.08f else 0.05f), radius)
+        r.strokeRect(rect, Color.of(1f, 1f, 1f, if (active) 0.18f else if (hover) 0.14f else 0.09f), 1f, radius)
+        r.text(prettyOption(value), rect.centerX - 4f, rect.centerY - 7.6f * 0.47f, 7.6f, text(), semi(), TextAlign.CENTER)
+        val progress = easeInOut(choiceAnim[row.title] ?: if (active) 1f else 0f)
         r.withTransform(rect.right - 9.5f, rect.centerY, 1f, 1f) {
             r.backend.rotate(progress * (PI.toFloat() / 2f))
-            r.icon("chevron-right", Rect(-4.5f, -4.5f, 9f, 9f), muted())
+            r.icon("chevron-right", Rect(-4f, -4f, 8f, 8f), muted())
         }
     }
 
@@ -475,7 +550,7 @@ open class IqNanoGlobalConfigScreen(
         val scrollable = maxStart > 0
         val indicatorH = if (scrollable) 10f else 0f
         val dropdownH = 8f + indicatorH * 2f + optionH * visibleCount
-        val width = values.maxOf { r.textWidth(it.uppercase(), 7.4f, semi()) + 28f }.coerceAtLeast(anchor.width).coerceAtMost(180f)
+        val width = values.maxOf { r.textWidth(prettyOption(it), 7.6f, semi()) + 28f }.coerceAtLeast(anchor.width).coerceAtMost(180f)
         val x = (anchor.right - width).coerceIn(content.x, content.right - width - 12f)
         val openDown = anchor.bottom + dropdownH + 8f <= content.bottom
         val fullY = if (openDown) anchor.bottom + 4f else anchor.y - dropdownH - 4f
@@ -486,7 +561,7 @@ open class IqNanoGlobalConfigScreen(
         r.withOpacity(progress) {
             r.backend.boxShadow(Rect(x, fullY, width, dropdownH), CornerRadius.uniform(5f), 14f, -3f, Color.of(0f, 0f, 0f, 0.70f))
             r.fillRect(rect, modalSurface().withAlpha(0.98f), CornerRadius.uniform(5f))
-            r.strokeRect(rect, accent().withAlpha(0.46f), 1f, CornerRadius.uniform(5f))
+            r.strokeRect(rect, Color.of(1f, 1f, 1f, 0.12f), 1f, CornerRadius.uniform(5f))
             r.withClip(rect.inset(1f)) {
                 if (startIndex > 0) r.icon("chevron-up", Rect(rect.centerX - 4f, fullY + 3f, 8f, 8f), muted())
                 visibleValues.forEachIndexed { index, value ->
@@ -495,9 +570,9 @@ open class IqNanoGlobalConfigScreen(
                     val selected = optionIndex == row.index
                     val hover = option.contains(mouseXf, mouseYf)
                     if (selected || hover) {
-                        r.fillRect(option, accent().withAlpha(if (selected) 0.26f else 0.14f), CornerRadius.uniform(4f))
+                        r.fillRect(option, if (selected) accent().withAlpha(0.20f) else Color.of(1f, 1f, 1f, 0.05f), CornerRadius.uniform(4f))
                     }
-                    r.text(value.uppercase(), option.x + 7f, option.y + 4.2f, 7.4f, if (selected) text() else muted(), semi())
+                    r.text(prettyOption(value), option.x + 7f, option.centerY - 7.6f * 0.47f, 7.6f, if (selected) text() else muted().lerp(text(), if (hover) 0.6f else 0f), semi())
                     if (selected) r.icon("check", Rect(option.right - 14f, option.centerY - 4.5f, 9f, 9f), text())
                     choiceOptionHits += ChoiceOptionHit(row, optionIndex, option)
                 }
@@ -515,10 +590,18 @@ open class IqNanoGlobalConfigScreen(
     private fun isSectionHit(rect: Rect): Boolean =
         rect.intersects(sectionContent)
 
-    private fun drawToggle(r: Renderer2D, rect: Rect, on: Boolean) {
-        r.fillRect(rect, if (on) accent() else toggleOff(), CornerRadius.uniform(rect.height / 2f))
+    /** Same switch as the main config screen; [t] is the eased 0..1 position. */
+    private fun drawToggle(r: Renderer2D, rect: Rect, t: Float) {
+        val radius = CornerRadius.uniform(rect.height / 2f)
+        r.fillRect(rect, toggleOff().lerp(accent(), t), radius)
+        r.strokeRect(rect, border().withAlpha(0.40f * (1f - t)), 1f, radius)
         val knobSize = rect.height - 4f
-        r.fillRect(Rect(if (on) rect.right - knobSize - 2f else rect.x + 2f, rect.y + 2f, knobSize, knobSize), knob(), CornerRadius.uniform(knobSize / 2f))
+        val knobInset = 2f
+        // The knob stretches a little mid-travel, then settles.
+        val stretch = sin(t * PI.toFloat()) * 3f
+        val travel = rect.width - knobSize - knobInset * 2f
+        val knobX = rect.x + knobInset + travel * t - stretch * t
+        r.fillRect(Rect(knobX, rect.y + knobInset, knobSize + stretch, knobSize), knob(), CornerRadius.uniform(knobSize / 2f))
     }
 
     override fun mouseClicked(click: MouseButtonEvent, doubled: Boolean): Boolean {
@@ -550,7 +633,7 @@ open class IqNanoGlobalConfigScreen(
                 val thumbH = (bar.thumb.height - 10f).coerceAtLeast(1f)
                 val trackH = bar.track.height
                 val thumbY = (mouseYf - bar.track.y - thumbH / 2f).coerceIn(0f, trackH - thumbH)
-                scroll = if (trackH <= thumbH) 0f else (thumbY / (trackH - thumbH) * maxScroll).coerceIn(0f, maxScroll)
+                jumpScroll(if (trackH <= thumbH) 0f else (thumbY / (trackH - thumbH) * maxScroll).coerceIn(0f, maxScroll))
                 draggingScrollbar = true
                 scrollbarDragOffset = thumbH / 2f
                 return true
@@ -579,7 +662,7 @@ open class IqNanoGlobalConfigScreen(
                 val thumbH = (bar.thumb.height - 10f).coerceAtLeast(1f)
                 val trackH = bar.track.height
                 val thumbY = (click.y().toFloat() - bar.track.y - scrollbarDragOffset).coerceIn(0f, trackH - thumbH)
-                scroll = if (trackH <= thumbH) 0f else (thumbY / (trackH - thumbH) * maxScroll).coerceIn(0f, maxScroll)
+                jumpScroll(if (trackH <= thumbH) 0f else (thumbY / (trackH - thumbH) * maxScroll).coerceIn(0f, maxScroll))
                 return true
             }
         }
@@ -641,10 +724,40 @@ open class IqNanoGlobalConfigScreen(
         save()
     }
 
+    /** Same timing as the main config screen, so both screens move alike. */
     private fun updateCloseAnimation() {
-        val amount = animationAmount()
-        openProgress = approach(openProgress, if (closing) 0.82f else 1f, amount)
-        closeProgress = approach(closeProgress, if (closing) 1f else 0f, if (isSharedAnimationsEnabled()) (amount * 1.65f).coerceIn(0.28f, 0.72f) else 1f)
+        val now = System.nanoTime()
+        frameDt = if (lastFrameNanos == 0L) 1f / 60f else ((now - lastFrameNanos) / 1_000_000_000f).coerceIn(0f, 0.1f)
+        lastFrameNanos = now
+        val enabled = isSharedAnimationsEnabled()
+        val speed = animationSpeed.toFloat().coerceIn(0.1f, 1f)
+        val duration = if (enabled) 0.355f - speed * 0.155f else 0.13f
+        smoothAmount = 1f - exp(-frameDt * (3.2f / duration))
+        timedStep = frameDt / duration
+        val pageStep = if (enabled) timedStep else 1f
+        openProgress = stepTo(openProgress, if (closing) 0.82f else 1f, pageStep * 0.85f)
+        closeProgress = stepTo(closeProgress, if (closing) 1f else 0f, pageStep * 1.25f)
+        contentEnter = stepTo(contentEnter, 1f, pageStep * 0.9f)
+        scrollView = approach(scrollView, scroll, 1f - exp(-frameDt * 14f))
+        if (kotlin.math.abs(scrollView - scroll) < 0.05f) scrollView = scroll
+    }
+
+    private fun stepTo(current: Float, target: Float, step: Float): Float =
+        if (current < target) min(target, current + step) else max(target, current - step)
+
+    private fun jumpScroll(value: Float) {
+        scroll = value
+        scrollView = value
+    }
+
+    private fun easeOut(t: Float): Float {
+        val u = 1f - t.coerceIn(0f, 1f)
+        return 1f - u * u * u
+    }
+
+    private fun easeInOut(t: Float): Float {
+        val x = t.coerceIn(0f, 1f)
+        return if (x < 0.5f) 4f * x * x * x else 1f - (-2f * x + 2f).let { it * it * it } / 2f
     }
 
     private fun beginClose(target: Screen?) {
@@ -747,21 +860,6 @@ open class IqNanoGlobalConfigScreen(
         r.text(value, x + 0.35f, y - 0.85f, size, accentGlow().withAlpha(0.12f + 0.16f * anim), bold())
         r.text(value, x, y - 0.55f, size, Color.fromHex("#FFFFFF").withAlpha(0.12f + 0.12f * anim), bold())
         r.text(value, x, y, size, face, bold())
-    }
-
-    private fun drawLogoChromaOutline(r: Renderer2D, logo: Rect) {
-        val animEnabled = isSharedAnimationsEnabled()
-        val speed = getSharedAnimationSpeed().toFloat().coerceIn(0.1f, 1f)
-        val t = if (animEnabled) time * (0.55f + speed * 0.9f) else 0f
-        val a = ((sin(t) + 1f) * 0.5f).coerceIn(0f, 1f)
-        val b = ((sin(t + 2.09f) + 1f) * 0.5f).coerceIn(0f, 1f)
-        val primary = accent().lerp(accentHot(), a)
-        val secondary = accentHot().lerp(accentGlow(), b)
-        val pulseAlpha = 0.56f + if (animEnabled) pulse(0.16f, 1.1f) else 0f
-
-        r.strokeRect(logo.inset(-2.4f), primary.withAlpha(0.18f * pulseAlpha), 2.1f, CornerRadius.uniform(9f))
-        r.strokeRect(logo.inset(-1.5f), secondary.withAlpha(0.34f * pulseAlpha), 1.15f, CornerRadius.uniform(8f))
-        r.strokeRect(logo.inset(-0.7f), Color.fromHex("#FFFFFF").withAlpha(0.08f + 0.06f * pulseAlpha), 0.75f, CornerRadius.uniform(7.5f))
     }
 
     private fun pulse(amount: Float, speed: Float): Float =
@@ -1257,8 +1355,8 @@ open class IqNanoGlobalConfigScreen(
         @JvmStatic fun brandBackgroundPath(): String? {
             ensureLoaded()
             return when (themeIndex.coerceIn(0, THEMES.lastIndex)) {
-                THEME_CYBERPUNK -> "/assets/iq/textures/bg_lucy.jpg"
-                THEME_JOTA -> "/assets/iq/textures/bg_jota.jpg"
+                THEME_CYBERPUNK -> "/assets/iq/textures/bg_lucy.png"
+                THEME_JOTA -> "/assets/iq/textures/bg_jota.png"
                 else -> null
             }
         }

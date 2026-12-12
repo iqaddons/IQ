@@ -12,4 +12,7 @@ public interface MinecraftClientAccessor {
 
     @Invoker("startUseItem")
     void invokeDoItemUse();
+
+    @Invoker("pick")
+    void invokeUpdateHitResult(float partialTick);
 }

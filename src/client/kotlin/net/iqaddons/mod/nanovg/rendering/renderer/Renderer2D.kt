@@ -1,7 +1,6 @@
 package net.iqaddons.mod.nanovg.rendering.renderer
 
 import net.iqaddons.mod.nanovg.assets.IconManager
-import net.iqaddons.mod.nanovg.assets.TextureManager
 import net.iqaddons.mod.nanovg.rendering.backend.*
 import net.iqaddons.mod.nanovg.ui.theme.Theme
 import net.iqaddons.mod.nanovg.util.CornerRadius
@@ -20,7 +19,6 @@ import net.iqaddons.mod.render.text.AnimatedBrandingText
 class Renderer2D(
     val backend: RenderBackend,
     private val icons: IconManager,
-    private val textures: TextureManager,
 ) {
     fun fillRect(rect: Rect, color: Color, radius: CornerRadius = CornerRadius.ZERO) =
         backend.fillRect(rect, Paint.solid(color), radius)
@@ -46,25 +44,11 @@ class Renderer2D(
         align: TextAlign = TextAlign.LEFT,
         animateBranding: Boolean = true,
     ) {
-        val runs = if (animateBranding) AnimatedBrandingText.nickRuns(text, System.currentTimeMillis()) else emptyList()
-        if (!animateBranding || runs.size == 1 && runs[0].color() == null) {
-            backend.drawText(text, net.iqaddons.mod.nanovg.util.Point(x, y), fontFamily, size, color, align)
-            return
-        }
-
-        val totalWidth = backend.measureText(text, fontFamily, size).width
-        var cursor = when (align) {
-            TextAlign.LEFT -> x
-            TextAlign.CENTER -> x - totalWidth / 2f
-            TextAlign.RIGHT -> x - totalWidth
-        }
-        for (run in runs) {
-            if (run.text().isEmpty()) continue
-            val runColor = run.color()?.let { rgb ->
-                Color.of((rgb shr 16 and 0xFF) / 255f, (rgb shr 8 and 0xFF) / 255f, (rgb and 0xFF) / 255f, color.a)
-            } ?: color
-            backend.drawText(run.text(), net.iqaddons.mod.nanovg.util.Point(cursor, y), fontFamily, size, runColor, TextAlign.LEFT)
-            cursor += backend.measureText(run.text(), fontFamily, size).width
+        val position = net.iqaddons.mod.nanovg.util.Point(x, y)
+        if (animateBranding && AnimatedBrandingText.containsNick(text)) {
+            backend.drawNickText(text, position, fontFamily, size, color, align)
+        } else {
+            backend.drawText(text, position, fontFamily, size, color, align)
         }
     }
 
@@ -82,20 +66,11 @@ class Renderer2D(
     }
 
     fun imageResourceRegion(resourcePath: String, rect: Rect, sourceX: Float, sourceY: Float, sourceWidth: Float, sourceHeight: Float) {
-        val texture = textures.textureFor(resourcePath) ?: return
-        val size = textures.textureSize(resourcePath) ?: return
-        val scaleX = rect.width / sourceWidth
-        val scaleY = rect.height / sourceHeight
-        val imageRect = Rect(
-            rect.x - sourceX * scaleX,
-            rect.y - sourceY * scaleY,
-            size.width * scaleX,
-            size.height * scaleY,
-        )
+        backend.drawImageResourceRegion(resourcePath, rect, sourceX, sourceY, sourceWidth, sourceHeight)
+    }
 
-        withClip(rect) {
-            backend.drawImage(texture, imageRect)
-        }
+    fun imageResource(resourcePath: String, rect: Rect, tint: Color? = null, radius: CornerRadius = CornerRadius.ZERO) {
+        backend.drawImageResource(resourcePath, rect, tint, radius)
     }
 
     inline fun withClip(rect: Rect, block: () -> Unit) {

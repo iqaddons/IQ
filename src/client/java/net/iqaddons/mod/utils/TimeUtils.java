@@ -38,7 +38,7 @@ public class TimeUtils {
     }
 
     public String formatDate(long time) {
-        SimpleDateFormat simpleDateFormat = new SimpleDateFormat("dd/MM/yy HH:mm", Locale.ROOT);
+        SimpleDateFormat simpleDateFormat = new SimpleDateFormat("MM/dd/yy HH:mm", Locale.ROOT);
         return simpleDateFormat.format(new Date(time));
     }
 

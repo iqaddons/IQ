@@ -79,6 +79,10 @@ public class MigrationSmokeTest implements FabricClientGameTest {
             context.waitTicks(30);
             captureConfig(context);
             context.takeScreenshot("iq-26.3-config");
+            context.setScreen(() -> new net.iqaddons.mod.screen.nano.IqNanoGlobalConfigScreen(null));
+            context.waitTicks(30);
+            context.runOnClient(client -> surfaceCapture = client.gameDirectory.toPath().resolve("iq-hub-surface.png").toString());
+            context.waitFor(client -> surfaceCapture == null);
             context.setScreen(() -> null);
         } finally {
             subscription.unsubscribe();
