@@ -1,5 +1,6 @@
 package net.iqaddons.mod.config.categories;
 
+import net.iqaddons.mod.config.SubOptionOf;
 import com.teamresourceful.resourcefulconfig.api.annotations.*;
 import net.iqaddons.mod.config.screen.KuudraWaypointsScreen;
 import net.iqaddons.mod.features.kuudra.waypoints.StunWaypointsFeature;
@@ -13,7 +14,7 @@ import java.awt.*;
 )
 public class PhaseThreeConfig {
 
-    @ConfigOption.Separator("Stun Widgets")
+    @ConfigOption.Separator("Overlays")
     @ConfigEntry(
             id = "eatenTimer",
             translation = "Eaten Timer"
@@ -42,6 +43,113 @@ public class PhaseThreeConfig {
     @Comment("Customize the Kuudra health widget")
     public static final KuudraHealthWidgetConfig kuudraHealthWidgetConfig = new KuudraHealthWidgetConfig();
 
+    @ConfigEntry(
+            id = "kuudraHealth",
+            translation = "Kuudra Health"
+    )
+    @Comment("Show Kuudra's real health inside the Magma Cube")
+    public static boolean kuudraHealth = true;
+
+    @ConfigEntry(
+            id = "kuudraHealthColorConfig",
+            translation = "Kuudra Health Colors"
+    )
+    @Comment("Customize the colors used for each Kuudra health range")
+    public static final KuudraHealthColorConfig kuudraHealthColorConfig = new KuudraHealthColorConfig();
+
+    @ConfigOption.Separator("Waypoints")
+    @ConfigEntry(
+            id = "stunWaypoints",
+            translation = "Stun Waypoints"
+    )
+    @Comment("Show waypoints for stun positions")
+    public static boolean stunWaypoints = true;
+
+    @ConfigEntry(
+            id = "stunWaypointColor",
+            translation = "Stun Waypoints Color"
+    )
+    @ConfigOption.Color(alpha = true)
+    @Comment("Change the color of stun waypoints")
+    @SubOptionOf("stunWaypoints")
+    public static int stunWaypointColor = new Color(0, 245, 255, 200).getRGB();
+
+    @ConfigEntry(
+            id = "stunWaypointStyle",
+            translation = "Stun Waypoint Style"
+    )
+    @ConfigOption.Select
+    @Comment("Choose how stun waypoints are drawn (outline, filled, or both)")
+    @SubOptionOf("stunWaypoints")
+    public static WorldRenderUtils.RenderStyle stunWaypointStyle = WorldRenderUtils.RenderStyle.OUTLINE;
+
+    @ConfigEntry(
+            id = "stunWaypointBlock",
+            translation = "Stun Waypoint Block"
+    )
+    @ConfigOption.Select
+    @Comment("Choose which stun location marker to display")
+    @SubOptionOf("stunWaypoints")
+    public static StunWaypointsFeature.StunWaypoint stunWaypointBlock = StunWaypointsFeature.StunWaypoint.LEFT_POD;
+
+    @ConfigEntry(
+            id = "dpsWaypoint",
+            translation = "DPS Waypoint"
+    )
+    @Comment("Render DPS phase waypoints to help positioning during Phase 3")
+    public static boolean dpsWaypoint = true;
+
+    @ConfigEntry(
+            id = "dpsWaypointConfig",
+            translation = "DPS Waypoint Config"
+    )
+    @Comment("Customize DPS waypoints in the Kuudra Waypoints editor")
+    public static final DpsWaypointConfig dpsWaypointConfig = new DpsWaypointConfig();
+
+    @ConfigEntry(
+            id = "skipWaypoint",
+            translation = "SKIP Waypoint"
+    )
+    @Comment("Render the etherwarp target used to skip during Phase 3")
+    public static boolean skipWaypoint = true;
+
+    @ConfigEntry(
+            id = "skipWaypointConfig",
+            translation = "SKIP Waypoint Config"
+    )
+    @Comment("Customize SKIP waypoints in the Kuudra Waypoints editor")
+    public static final SkipWaypointConfig skipWaypointConfig = new SkipWaypointConfig();
+
+    @ConfigOption.Separator("Highlights")
+    @ConfigEntry(
+            id = "kuudraHitbox",
+            translation = "Kuudra Hitbox"
+    )
+    @Comment("Show Kuudra's hitbox overlay")
+    public static boolean enabled = true;
+
+    @ConfigEntry(
+            id = "kuudraHitbox",
+            translation = "Kuudra Hitbox Config"
+    )
+    @Comment("Configure Kuudra's hitbox overlay during the run")
+    public static final KuudraHitbox kuudraHitbox = new KuudraHitbox();
+
+    @ConfigOption.Separator("Blockers")
+    @ConfigEntry(
+            id = "blockUselessPerks",
+            translation = "Block Useless Perks"
+    )
+    @Comment("Prevent buying perks that provide no benefit for your run")
+    public static boolean blockUselessPerks = true;
+
+    @ConfigEntry(
+            id = "blockPickobulus",
+            translation = "Block Pickobulus"
+    )
+    @Comment("Blocks items with the Pickobulus ability outside Eaten and Stun")
+    public static boolean blockPickobulus = true;
+
     @ConfigObject
     public static class KuudraHealthWidgetConfig {
         @ConfigEntry(
@@ -68,21 +176,6 @@ public class PhaseThreeConfig {
         public static int criticalPercentageColor = new Color(255, 85, 85, 255).getRGB();
     }
 
-
-    @ConfigEntry(
-            id = "kuudraHitbox",
-            translation = "Kuudra Hitbox"
-    )
-    @Comment("Show Kuudra's hitbox overlay")
-    public static boolean enabled = true;
-
-    @ConfigEntry(
-            id = "kuudraHitbox",
-            translation = "Kuudra Hitbox Config"
-    )
-    @Comment("Configure Kuudra's hitbox overlay during the run")
-    public static final KuudraHitbox kuudraHitbox = new KuudraHitbox();
-
     @ConfigObject
     public static class KuudraHitbox {
 
@@ -103,20 +196,6 @@ public class PhaseThreeConfig {
         public static WorldRenderUtils.RenderStyle style = WorldRenderUtils.RenderStyle.OUTLINE;
     }
 
-    @ConfigEntry(
-            id = "kuudraHealth",
-            translation = "Kuudra Health"
-    )
-    @Comment("Show Kuudra's real health inside the Magma Cube")
-    public static boolean kuudraHealth = true;
-
-    @ConfigEntry(
-            id = "kuudraHealthColorConfig",
-            translation = "Kuudra Health Colors"
-    )
-    @Comment("Customize the colors used for each Kuudra health range")
-    public static final KuudraHealthColorConfig kuudraHealthColorConfig = new KuudraHealthColorConfig();
-
     @ConfigObject
     public static class KuudraHealthColorConfig {
         @ConfigEntry(id = "high", translation = "75%-100% Color")
@@ -136,54 +215,6 @@ public class PhaseThreeConfig {
         public static int critical = new Color(255, 85, 85, 255).getRGB();
 
     }
-
-    @ConfigOption.Separator("Stun Waypoints")
-    @ConfigEntry(
-            id = "stunWaypoints",
-            translation = "Stun Waypoints"
-    )
-    @Comment("Show waypoints for stun positions")
-    public static boolean stunWaypoints = true;
-
-    @ConfigEntry(
-            id = "stunWaypointColor",
-            translation = "Stun Waypoints Color"
-    )
-    @ConfigOption.Color(alpha = true)
-    @Comment("Change the color of stun waypoints")
-    public static int stunWaypointColor = new Color(0, 245, 255, 200).getRGB();
-
-    @ConfigEntry(
-            id = "stunWaypointStyle",
-            translation = "Stun Waypoint Style"
-    )
-    @ConfigOption.Select
-    @Comment("Choose how stun waypoints are drawn (outline, filled, or both)")
-    public static WorldRenderUtils.RenderStyle stunWaypointStyle = WorldRenderUtils.RenderStyle.OUTLINE;
-
-    @ConfigEntry(
-            id = "stunWaypointBlock",
-            translation = "Stun Waypoint Block"
-    )
-    @ConfigOption.Select
-    @Comment("Choose which stun location marker to display")
-    public static StunWaypointsFeature.StunWaypoint stunWaypointBlock = StunWaypointsFeature.StunWaypoint.LEFT_POD;
-
-    @ConfigOption.Separator("DPS Waypoint")
-
-    @ConfigEntry(
-            id = "dpsWaypoint",
-            translation = "DPS Waypoint"
-    )
-    @Comment("Render DPS phase waypoints to help positioning during Phase 3")
-    public static boolean dpsWaypoint = true;
-
-    @ConfigEntry(
-            id = "dpsWaypointConfig",
-            translation = "DPS Waypoint Config"
-    )
-    @Comment("Customize DPS waypoints in the Kuudra Waypoints editor")
-    public static final DpsWaypointConfig dpsWaypointConfig = new DpsWaypointConfig();
 
     @ConfigObject
     public static class DpsWaypointConfig {
@@ -210,22 +241,6 @@ public class PhaseThreeConfig {
         @Comment("Adjust the label size for DPS waypoints")
         public static float textSize = 0.05f;
     }
-
-    @ConfigOption.Separator("SKIP Waypoint")
-
-    @ConfigEntry(
-            id = "skipWaypoint",
-            translation = "SKIP Waypoint"
-    )
-    @Comment("Render the etherwarp target used to skip during Phase 3")
-    public static boolean skipWaypoint = true;
-
-    @ConfigEntry(
-            id = "skipWaypointConfig",
-            translation = "SKIP Waypoint Config"
-    )
-    @Comment("Customize SKIP waypoints in the Kuudra Waypoints editor")
-    public static final SkipWaypointConfig skipWaypointConfig = new SkipWaypointConfig();
 
     @ConfigObject
     public static class SkipWaypointConfig {
@@ -316,8 +331,8 @@ public class PhaseThreeConfig {
                 translation = "Start Mode"
         )
         @ConfigOption.Select
-        @Comment("Choose when the Eaten Timer appears: countdown start, countdown end, or blindness effect")
-        public static EatenTimerStartMode startMode = EatenTimerStartMode.COUNTDOWN_START;
+        @Comment("Choose when the Eaten Timer appears: countdown start, countdown end, or blindness effect. Blindness effect is the most accurate, the other two can be a bit off")
+        public static EatenTimerStartMode startMode = EatenTimerStartMode.BLINDNESS_EFFECT;
 
         @ConfigEntry(
                 id = "hideDefaultCountdown",
@@ -326,21 +341,5 @@ public class PhaseThreeConfig {
         @Comment("Hide Kuudra's default 3/2/1 title/subtitle countdown while the Eaten Timer is active")
         public static boolean hideDefaultCountdown = false;
     }
-
-    @ConfigOption.Separator("BLOCKERS")
-
-    @ConfigEntry(
-            id = "blockUselessPerks",
-            translation = "Block Useless Perks"
-    )
-    @Comment("Prevent buying perks that provide no benefit for your run")
-    public static boolean blockUselessPerks = true;
-
-    @ConfigEntry(
-            id = "blockPickobulus",
-            translation = "Block Pickobulus"
-    )
-    @Comment("Blocks items with the Pickobulus ability outside Eaten and Stun")
-    public static boolean blockPickobulus = true;
 
 }

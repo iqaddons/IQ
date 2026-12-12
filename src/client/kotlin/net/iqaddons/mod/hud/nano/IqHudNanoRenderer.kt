@@ -1,5 +1,6 @@
 package net.iqaddons.mod.hud.nano
 
+import com.mojang.blaze3d.platform.InputConstants
 import net.iqaddons.mod.hud.HudEditScreen
 import net.iqaddons.mod.hud.HudManager
 import net.iqaddons.mod.hud.component.HudLine
@@ -11,12 +12,15 @@ import net.iqaddons.mod.features.widgets.KuudraNotificationsWidget
 import net.iqaddons.mod.utils.TextColor
 import net.iqaddons.mod.nanovg.IqNanoVg
 import net.iqaddons.mod.nanovg.rendering.backend.Color
+import net.iqaddons.mod.nanovg.rendering.backend.Paint
 import net.iqaddons.mod.nanovg.rendering.backend.TextAlign
 import net.iqaddons.mod.nanovg.rendering.renderer.Renderer2D
 import net.iqaddons.mod.nanovg.util.CornerRadius
+import net.iqaddons.mod.nanovg.util.Point
 import net.iqaddons.mod.nanovg.util.Rect
 import net.iqaddons.mod.screen.nano.IqNanoGlobalConfigScreen
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.ChatScreen
 import net.minecraft.client.gui.screens.PauseScreen
 import net.minecraft.client.gui.screens.Screen
@@ -70,6 +74,51 @@ object IqHudNanoRenderer {
         }
     }
 
+    /**
+     * Native (Vulkan) HUD pass, extracted with the vanilla HUD. While a container screen is open,
+     * screen foreground widgets are left to [renderScreenForegroundNative] so the inventory's
+     * dark background does not cover them.
+     */
+    @JvmStatic
+    fun renderCurrentHudNative(client: Minecraft, graphics: GuiGraphicsExtractor) {
+        val inContainer = client.gui.screen() is AbstractContainerScreen<*>
+        renderNativeWidgets(client, graphics) { widget -> !(inContainer && widget.isScreenForeground()) }
+    }
+
+    /** Native (Vulkan) pass for screen foreground widgets, in a GUI stratum above the container screen. */
+    @JvmStatic
+    fun renderScreenForegroundNative(client: Minecraft, graphics: GuiGraphicsExtractor) {
+        if (client.gui.screen() !is AbstractContainerScreen<*>) return
+        val manager = HudManager.getIfInitialized() ?: return
+        if (manager.widgets.none { it.isScreenForeground() && it.shouldRender() }) return
+
+        graphics.nextStratum()
+        renderNativeWidgets(client, graphics) { widget -> widget.isScreenForeground() }
+    }
+
+    private fun renderNativeWidgets(client: Minecraft, graphics: GuiGraphicsExtractor, filter: (HudWidget) -> Boolean) {
+        if (!IqNanoGlobalConfigScreen.isSharedModernHudStyle() || !IqNanoGlobalConfigScreen.isSharedGlobalHudEnabled()) return
+        if (client.player == null || client.level == null || client.gui.hud.isHidden() || client.options.keyPlayerList.isDown) return
+        val screen = client.gui.screen()
+        if (screen is HudEditScreen || !isAllowedInGameScreen(screen)) return
+        val manager = HudManager.getIfInitialized() ?: return
+        val widgets = manager.widgets.filter(filter)
+        val backdropMode = isBackdropBlurScreen(screen)
+        val scale = client.window.guiScale.toFloat().coerceAtLeast(1f)
+        val mouseX = (client.mouseHandler.xpos() / scale).toFloat()
+        val mouseY = (client.mouseHandler.ypos() / scale).toFloat()
+        IqNanoVg.renderNativeOverlay(graphics) { renderer ->
+            widgets.forEach { widget ->
+                if (widget.shouldRender() && !widget.isNanoActive()) widget.activate()
+                if (!widget.shouldRender() && widget.isNanoActive()) widget.deactivate()
+                if (widget.isNanoActive()) drawWidget(renderer, widget, mouseX.toDouble(), mouseY.toDouble(), backdropMode)
+            }
+            if (!backdropMode) widgets.forEach { widget ->
+                if (widget.isNanoActive()) drawHoveredTooltip(renderer, widget, mouseX, mouseY)
+            }
+        }
+    }
+
     private fun isAllowedInGameScreen(screen: Screen?): Boolean {
         if (screen == null) return true
         if (screen is ChatScreen || screen is PauseScreen || screen is AbstractContainerScreen<*>) return true
@@ -84,10 +133,10 @@ object IqHudNanoRenderer {
     @JvmStatic
     fun handleClick(manager: HudManager, mouseX: Double, mouseY: Double, button: Int): Boolean {
         if (!IqNanoGlobalConfigScreen.isSharedModernHudStyle()) return false
-        if (button != 0) return false
+        if (button != InputConstants.MOUSE_BUTTON_LEFT) return false
 
         manager.widgets.forEach { widget ->
-            if (widget.isNanoActive() && widget.shouldRender() && handleWidgetClick(widget)) {
+            if (widget.isNanoActive() && widget.shouldRender() && handleWidgetClick(widget, mouseX, mouseY)) {
                 return true
             }
         }
@@ -162,12 +211,19 @@ object IqHudNanoRenderer {
                         }
                     }
 
+                    val lineWidth = formattedWidth(renderer, line.getNanoText())
                     if (updateHover) {
+                        line.updateNanoHitBounds(
+                            currentX * scale,
+                            currentY * scale,
+                            lineWidth * scale,
+                            textRenderer.lineHeight * scale,
+                        )
                         updateNanoHover(
                             line,
                             currentX * scale,
                             currentY * scale,
-                            formattedWidth(renderer, line.getNanoText()) * scale,
+                            lineWidth * scale,
                             textRenderer.lineHeight * scale,
                             mouseX,
                             mouseY
@@ -179,7 +235,7 @@ object IqHudNanoRenderer {
                         currentY += textRenderer.lineHeight + LINE_GAP
                         atLineStart = true
                     } else {
-                        currentX += formattedWidth(renderer, line.getNanoText())
+                        currentX += lineWidth
                         atLineStart = false
                     }
                 }
@@ -194,10 +250,9 @@ object IqHudNanoRenderer {
         renderer.backend.restore()
     }
 
-    private fun handleWidgetClick(widget: HudWidget): Boolean {
+    private fun handleWidgetClick(widget: HudWidget, mouseX: Double, mouseY: Double): Boolean {
         widget.nanoRenderableLines.forEach { line ->
-            if (line.shouldRender() && line.isNanoHovered() && line.hasNanoClickAction()) {
-                line.runNanoClickAction()
+            if (line.shouldRender() && line.runNanoClickActionAt(mouseX, mouseY, InputConstants.MOUSE_BUTTON_LEFT)) {
                 return true
             }
         }
@@ -407,20 +462,62 @@ object IqHudNanoRenderer {
         if (align == TextAlign.CENTER) cursor -= formattedWidth(renderer, raw) / 2f
         var color = baseColor
         var bold = false
-        val segment = StringBuilder()
 
+        renderer.backend.beginTextBatch()
+        try {
+            for (token in parseFormatted(raw)) {
+                when (token) {
+                    is FormatToken.Text -> {
+                        val text = token.text
+                        val font = if (bold) fontBold() else fontRegular()
+                        if (shadow) {
+                            renderer.text(text, cursor + 0.43f, y + 0.43f, FONT_SIZE, Color.of(0f, 0f, 0f, 0.92f * alpha), font, animateBranding = false)
+                            renderer.text(text, cursor + 0.24f, y + 0.24f, FONT_SIZE, Color.of(0f, 0f, 0f, 0.46f * alpha), font, animateBranding = false)
+                        }
+                        val finalColor = color.withAlpha(color.a * alpha)
+                        renderer.text(text, cursor, y, FONT_SIZE, finalColor, font)
+                        renderer.text(text, cursor + 0.12f, y, FONT_SIZE, finalColor.withAlpha(finalColor.a * 0.22f), font)
+                        cursor += renderer.textWidth(text, FONT_SIZE, font)
+                    }
+                    is FormatToken.Code -> when (val code = token.code) {
+                        'l' -> bold = true
+                        'r' -> {
+                            color = baseColor
+                            bold = false
+                        }
+                        else -> minecraftColors[code]?.let { color = it }
+                    }
+                    FormatToken.Heart -> {
+                        renderer.backend.endTextBatch()
+                        drawHeart(renderer, cursor, y, color.withAlpha(color.a * alpha), shadow, alpha)
+                        renderer.backend.beginTextBatch()
+                        cursor += HEART_ADVANCE
+                    }
+                }
+            }
+        } finally {
+            renderer.backend.endTextBatch()
+        }
+    }
+
+    private sealed interface FormatToken {
+        data class Text(val text: String) : FormatToken
+        data class Code(val code: Char) : FormatToken
+        data object Heart : FormatToken
+    }
+
+    private const val PARSE_CACHE_LIMIT = 512
+    private val parseCache = HashMap<String, List<FormatToken>>()
+
+    /** Splits a legacy-formatted string into text runs, format codes and hearts; cached because HUD text rarely changes between frames. */
+    private fun parseFormatted(raw: String): List<FormatToken> {
+        parseCache[raw]?.let { return it }
+
+        val tokens = ArrayList<FormatToken>()
+        val segment = StringBuilder()
         fun flush() {
             if (segment.isEmpty()) return
-            val text = segment.toString()
-            val font = if (bold) fontBold() else fontRegular()
-            if (shadow) {
-                renderer.text(text, cursor + 0.43f, y + 0.43f, FONT_SIZE, Color.of(0f, 0f, 0f, 0.92f * alpha), font)
-                renderer.text(text, cursor + 0.24f, y + 0.24f, FONT_SIZE, Color.of(0f, 0f, 0f, 0.46f * alpha), font)
-            }
-            val finalColor = color.withAlpha(color.a * alpha)
-            renderer.text(text, cursor, y, FONT_SIZE, finalColor, font)
-            renderer.text(text, cursor + 0.12f, y, FONT_SIZE, finalColor.withAlpha(finalColor.a * 0.22f), font)
-            cursor += renderer.textWidth(text, FONT_SIZE, font)
+            tokens += FormatToken.Text(segment.toString())
             segment.clear()
         }
 
@@ -429,21 +526,13 @@ object IqHudNanoRenderer {
             val c = raw[i]
             if (c == '§' && i + 1 < raw.length) {
                 flush()
-                when (val code = raw[i + 1].lowercaseChar()) {
-                    'l' -> bold = true
-                    'r' -> {
-                        color = baseColor
-                        bold = false
-                    }
-                    in minecraftColors.keys -> color = minecraftColors.getValue(code)
-                }
+                tokens += FormatToken.Code(raw[i + 1].lowercaseChar())
                 i += 2
                 continue
             }
             if (isHeart(c)) {
                 flush()
-                drawHeart(renderer, cursor, y, color.withAlpha(color.a * alpha), shadow, alpha)
-                cursor += HEART_ADVANCE
+                tokens += FormatToken.Heart
                 i++
                 continue
             }
@@ -451,6 +540,10 @@ object IqHudNanoRenderer {
             i++
         }
         flush()
+
+        if (parseCache.size >= PARSE_CACHE_LIMIT) parseCache.clear()
+        parseCache[raw] = tokens
+        return tokens
     }
 
     private fun drawHeart(renderer: Renderer2D, x: Float, y: Float, color: Color, shadow: Boolean, alpha: Float) {
@@ -512,36 +605,16 @@ object IqHudNanoRenderer {
     private fun formattedWidth(renderer: Renderer2D, raw: String): Float {
         var bold = false
         var width = 0f
-        val segment = StringBuilder()
-
-        fun flush() {
-            if (segment.isEmpty()) return
-            width += renderer.textWidth(segment.toString(), FONT_SIZE, if (bold) fontBold() else fontRegular())
-            segment.clear()
-        }
-
-        var i = 0
-        while (i < raw.length) {
-            val c = raw[i]
-            if (c == '§' && i + 1 < raw.length) {
-                flush()
-                when (raw[i + 1].lowercaseChar()) {
+        for (token in parseFormatted(raw)) {
+            when (token) {
+                is FormatToken.Text -> width += renderer.textWidth(token.text, FONT_SIZE, if (bold) fontBold() else fontRegular())
+                is FormatToken.Code -> when (token.code) {
                     'l' -> bold = true
                     'r' -> bold = false
                 }
-                i += 2
-                continue
+                FormatToken.Heart -> width += HEART_ADVANCE
             }
-            if (isHeart(c)) {
-                flush()
-                width += HEART_ADVANCE
-                i++
-                continue
-            }
-            segment.append(c)
-            i++
         }
-        flush()
         return width
     }
 

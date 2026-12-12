@@ -49,6 +49,7 @@ public class BuildProgressWidget extends HudWidget {
         freshLine = HudLine.of("§fFresh: §b0").showWhen(() -> !hasActiveCountdown() && freshCount > 0);
 
         setEnabledSupplier(BuildProgressOverlayUtil::isClassicOverlayEnabled);
+        setConfigTarget(PhaseTwoConfig.class, "buildProgressOverlay");
         setVisibilityCondition(() -> {
             KuudraPhase phase = stateManager.phase();
             if (phase == KuudraPhase.BUILD) return true;

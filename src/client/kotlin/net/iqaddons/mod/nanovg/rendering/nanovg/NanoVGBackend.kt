@@ -25,6 +25,8 @@ import org.lwjgl.opengl.GL33.*
 class NanoVGBackend(
     private val context: NanoVGContext,
     private val fontHandle: (family: String) -> Int,
+    private val textureHandle: (resourcePath: String) -> Int?,
+    private val textureSize: (resourcePath: String) -> net.iqaddons.mod.nanovg.util.Size?,
     private val blurEnabled: Boolean = true,
 ) : RenderBackend {
 
@@ -36,15 +38,36 @@ class NanoVGBackend(
 
     private val ctx: Long get() = context.handle
 
+    // NanoVG measures at the pixel size given by the current transform and device ratio, so both are in the key.
+    private data class MeasureKey(val text: String, val fontFamily: String, val size: Float, val pixelScale: Float)
+    private val measureCache = HashMap<MeasureKey, TextMetrics>()
+    private var measureCacheBirth = 0L
+    private var devicePixelRatio = 1f
+    private val transform = FloatArray(6)
+
     override fun beginFrame(width: Float, height: Float, devicePixelRatio: Float) {
         if (blurPassDelegate.isInitialized()) blurPass.beginFrame()
+        this.devicePixelRatio = devicePixelRatio
+        alphaStack.clear()
+        alpha = 1f
         nvgBeginFrame(ctx, width, height, devicePixelRatio)
     }
 
     override fun endFrame() = nvgEndFrame(ctx)
 
-    override fun save() = nvgSave(ctx)
-    override fun restore() = nvgRestore(ctx)
+    // Nested opacity multiplies (as in MinecraftGuiRenderBackend), so a faded group stays faded under an inner fade.
+    private val alphaStack = ArrayDeque<Float>()
+    private var alpha = 1f
+
+    override fun save() {
+        alphaStack.addLast(alpha)
+        nvgSave(ctx)
+    }
+
+    override fun restore() {
+        alpha = alphaStack.removeLastOrNull() ?: 1f
+        nvgRestore(ctx)
+    }
     override fun translate(dx: Float, dy: Float) = nvgTranslate(ctx, dx, dy)
     override fun scale(sx: Float, sy: Float) = nvgScale(ctx, sx, sy)
     override fun rotate(radians: Float) = nvgRotate(ctx, radians)
@@ -53,7 +76,10 @@ class NanoVGBackend(
     override fun intersectScissor(rect: Rect) = nvgIntersectScissor(ctx, rect.x, rect.y, rect.width, rect.height)
     override fun resetScissor() = nvgResetScissor(ctx)
 
-    override fun globalAlpha(alpha: Float) = nvgGlobalAlpha(ctx, alpha.coerceIn(0f, 1f))
+    override fun globalAlpha(alpha: Float) {
+        this.alpha *= alpha.coerceIn(0f, 1f)
+        nvgGlobalAlpha(ctx, this.alpha)
+    }
 
     override fun fillRect(rect: Rect, paint: Paint, radius: CornerRadius) {
         nvgBeginPath(ctx)
@@ -155,7 +181,7 @@ class NanoVGBackend(
         // Text bounds are only useful for the one-shot diagnostic. Calling
         // nvgTextBounds for every glyph run duplicates NanoVG layout work
         // before nvgText() performs the actual draw.
-        if (!textDiagnosticsLogged) {
+        if (!textDiagnosticsLogged && IqNanoVg.logger.isDebugEnabled) {
             val bounds = FloatArray(4)
             val measuredWidth = nvgTextBounds(ctx, 0f, 0f, text, bounds)
             logTextDiagnostics(text, fontFamily, handle, size, measuredWidth, bounds, "draw")
@@ -171,6 +197,23 @@ class NanoVGBackend(
     }
 
     override fun measureText(text: String, fontFamily: String, size: Float): TextMetrics {
+        val now = System.currentTimeMillis()
+        if (measureCache.size >= MEASURE_CACHE_LIMIT || now - measureCacheBirth > MEASURE_CACHE_TTL_MS) {
+            measureCache.clear()
+            measureCacheBirth = now
+        }
+        return measureCache.getOrPut(MeasureKey(text, fontFamily, size, pixelScale())) { measureUncached(text, fontFamily, size) }
+    }
+
+    /** Same value NanoVG derives its font scale from: average transform scale times the device ratio. */
+    private fun pixelScale(): Float {
+        nvgCurrentTransform(ctx, transform)
+        val sx = kotlin.math.sqrt(transform[0] * transform[0] + transform[2] * transform[2])
+        val sy = kotlin.math.sqrt(transform[1] * transform[1] + transform[3] * transform[3])
+        return (sx + sy) * 0.5f * devicePixelRatio
+    }
+
+    private fun measureUncached(text: String, fontFamily: String, size: Float): TextMetrics {
         nvgFontFaceId(ctx, fontHandle(fontFamily))
         nvgFontSize(ctx, size)
 
@@ -195,6 +238,156 @@ class NanoVGBackend(
             nvgFillPaint(ctx, paint)
             nvgFill(ctx)
         }
+    }
+
+    override fun drawImageResource(resourcePath: String, rect: Rect, tint: Color?, cornerRadius: CornerRadius) {
+        textureHandle(resourcePath)?.let { drawImage(it, rect, tint, cornerRadius) }
+    }
+
+    override fun drawPixelsRegion(
+        key: String, width: Int, height: Int, argb: IntArray, version: Long,
+        u0: Float, v0: Float, u1: Float, v1: Float, rect: Rect,
+    ) {
+        if (width <= 0 || height <= 0 || argb.size < width * height) return
+        val existing = pixelImages[key]
+        val handle = if (existing == null || existing.ctx != ctx || existing.width != width || existing.height != height) {
+            if (existing != null && existing.ctx == ctx) nvgDeleteImage(ctx, existing.handle)
+            val created = withRgbaBuffer(argb, width, height) { nvgCreateImageRGBA(ctx, width, height, NVG_IMAGE_NEAREST, it) }
+            if (created == 0) return
+            pixelImages[key] = PixelImage(ctx, created, width, height, version)
+            created
+        } else {
+            if (existing.version != version) {
+                withRgbaBuffer(argb, width, height) { nvgUpdateImage(ctx, existing.handle, it) }
+                pixelImages[key] = existing.copy(version = version)
+            }
+            existing.handle
+        }
+        if (u1 <= u0 || v1 <= v0) return
+        // Pattern spans the whole image so the region [u0..u1]x[v0..v1] lands exactly on rect.
+        val fullWidth = rect.width / (u1 - u0)
+        val fullHeight = rect.height / (v1 - v0)
+        // Strips of a cut icon sit edge to edge; an antialiased fringe would show seams between them.
+        val partial = u0 > 0f || v0 > 0f || u1 < 1f || v1 < 1f
+        if (partial) {
+            nvgSave(ctx)
+            nvgShapeAntiAlias(ctx, false)
+        }
+        MemoryStack.stackPush().use { stack ->
+            val paint = NVGPaint.malloc(stack)
+            nvgImagePattern(ctx, rect.x - u0 * fullWidth, rect.y - v0 * fullHeight, fullWidth, fullHeight, 0f, handle, 1f, paint)
+            nvgBeginPath(ctx)
+            nvgRect(ctx, rect.x, rect.y, rect.width, rect.height)
+            nvgFillPaint(ctx, paint)
+            nvgFill(ctx)
+        }
+        if (partial) nvgRestore(ctx)
+    }
+
+    private inline fun <T> withRgbaBuffer(argb: IntArray, width: Int, height: Int, block: (java.nio.ByteBuffer) -> T): T {
+        val buffer = org.lwjgl.system.MemoryUtil.memAlloc(width * height * 4)
+        try {
+            for (i in 0 until width * height) {
+                val c = argb[i]
+                buffer.put((c shr 16 and 0xFF).toByte())
+                buffer.put((c shr 8 and 0xFF).toByte())
+                buffer.put((c and 0xFF).toByte())
+                buffer.put((c ushr 24).toByte())
+            }
+            buffer.flip()
+            return block(buffer)
+        } finally {
+            org.lwjgl.system.MemoryUtil.memFree(buffer)
+        }
+    }
+
+    override fun drawTextureRegion(
+        texture: String,
+        textureWidth: Int,
+        textureHeight: Int,
+        u: Float,
+        v: Float,
+        regionWidth: Float,
+        regionHeight: Float,
+        rect: Rect,
+    ) {
+        if (regionWidth <= 0f || regionHeight <= 0f) return
+        val identifier = net.minecraft.resources.Identifier.tryParse(texture) ?: return
+        val gpuTexture = net.minecraft.client.Minecraft.getInstance().textureManager.getTexture(identifier).texture
+        val glId = (gpuTexture as? com.mojang.blaze3d.opengl.GlTexture)?.glId() ?: return
+        // GL ids are reused once a texture is deleted (resource packs swap textures), so the size is part of the key.
+        val cacheKey = "$ctx:$glId:${textureWidth}x$textureHeight"
+        val handle = minecraftImages.getOrPut(cacheKey) {
+            nvglCreateImageFromHandle(ctx, glId, textureWidth, textureHeight, NVG_IMAGE_NODELETE or NVG_IMAGE_NEAREST)
+        }
+        if (handle == 0) return
+        val scaleX = rect.width / regionWidth
+        val scaleY = rect.height / regionHeight
+        // No antialiased fringe: pixel-art regions (and the strips of a cut icon) must not show seams.
+        nvgSave(ctx)
+        nvgShapeAntiAlias(ctx, false)
+        MemoryStack.stackPush().use { stack ->
+            val paint = NVGPaint.malloc(stack)
+            nvgImagePattern(
+                ctx,
+                rect.x - u * scaleX, rect.y - v * scaleY,
+                textureWidth * scaleX, textureHeight * scaleY,
+                0f, handle, 1f, paint,
+            )
+            nvgBeginPath(ctx)
+            nvgRect(ctx, rect.x, rect.y, rect.width, rect.height)
+            nvgFillPaint(ctx, paint)
+            nvgFill(ctx)
+        }
+        nvgRestore(ctx)
+    }
+
+    private data class PixelImage(val ctx: Long, val handle: Int, val width: Int, val height: Int, val version: Long)
+
+    internal companion object {
+        private const val MEASURE_CACHE_LIMIT = 1024
+        private const val MEASURE_CACHE_TTL_MS = 5_000L
+        /** Shared across backend instances so the texture survives frames; keyed per NanoVG context. */
+        private val pixelImages = HashMap<String, PixelImage>()
+        /** NanoVG wrappers around Minecraft GL textures, keyed by "ctx:glId:widthxheight". */
+        private val minecraftImages = HashMap<String, Int>()
+
+        /**
+         * Forgets every image handle when the NanoVG context is deleted. A new context often gets the
+         * same native address (after a resource pack change, for example) and numbers its images from 1
+         * again, so a handle kept from the old context would draw a different image (a font atlas, an icon).
+         */
+        fun forgetContextImages() {
+            pixelImages.clear()
+            minecraftImages.clear()
+        }
+    }
+
+    override fun drawImageResourceRegion(
+        resourcePath: String,
+        rect: Rect,
+        sourceX: Float,
+        sourceY: Float,
+        sourceWidth: Float,
+        sourceHeight: Float,
+    ) {
+        val handle = textureHandle(resourcePath) ?: return
+        val imageSize = textureSize(resourcePath) ?: return
+        if (sourceWidth <= 0f || sourceHeight <= 0f) return
+        val scaleX = rect.width / sourceWidth
+        val scaleY = rect.height / sourceHeight
+        nvgSave(ctx)
+        nvgIntersectScissor(ctx, rect.x, rect.y, rect.width, rect.height)
+        drawImage(
+            handle,
+            Rect(
+                rect.x - sourceX * scaleX,
+                rect.y - sourceY * scaleY,
+                imageSize.width * scaleX,
+                imageSize.height * scaleY,
+            ),
+        )
+        nvgRestore(ctx)
     }
 
     fun dispose() {
@@ -286,7 +479,8 @@ class NanoVGBackend(
         textDiagnosticsLogged = true
         val viewport = IntArray(4)
         glGetIntegerv(GL_VIEWPORT, viewport)
-        IqNanoVg.logger.info(
+        val log: (String) -> Unit = if (phase == "missing-font") IqNanoVg.logger::warn else IqNanoVg.logger::debug
+        log(
             "NanoVG text diagnostics phase=$phase text='$text' family=$fontFamily handle=$handle size=$size " +
                 "width=$width bounds=[${bounds.getOrElse(0) { 0f }},${bounds.getOrElse(1) { 0f }}," +
                 "${bounds.getOrElse(2) { 0f }},${bounds.getOrElse(3) { 0f }}] " +

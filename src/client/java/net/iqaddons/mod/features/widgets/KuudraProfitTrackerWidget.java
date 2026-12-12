@@ -47,6 +47,9 @@ public class KuudraProfitTrackerWidget extends HudWidget {
     private final HudLine bestTime = HudLine.of("§fBest Time: §70s");
     private final HudLine totalTime = HudLine.of("§fTime: §b0s");
     private final HudLine rate = HudLine.of("§fRate: §70/h");
+    private final HudLine archfiend = HudLine.of("§fArchfiend: §a+0 §8(§a0W§8/§c0L§8)");
+    /** The Archfiend line shows only once the tracked data has a helmet roll. */
+    private volatile boolean hasArchfiendRolls = false;
 
     // Normal mode (no chat open)
     private final HudLine trackingSummary = HudLine.of("§fTracking: §aSession");
@@ -74,19 +77,21 @@ public class KuudraProfitTrackerWidget extends HudWidget {
         );
 
         setEnabledSupplier(() -> KuudraGeneralConfig.kuudraProfitTracker);
+        setConfigTarget(KuudraGeneralConfig.class, "kuudraProfitTracker");
         setVisibilityCondition(() -> {
-            if (KuudraGeneralConfig.ProfitTrackerConfig.profitTrackerVisibility == KuudraGeneralConfig.ProfitTrackerVisibility.ALWAYS) {
-                return true;
-            }
-            boolean isInAllowedArea = ALLOWED_AREAS.stream().anyMatch(ScoreboardUtils::isInArea);
-            if (!isInAllowedArea) {
-                return false;
-            }
+            // Run-phase hiding must win over every visibility mode, including ALWAYS.
             if (KuudraGeneralConfig.ProfitTrackerConfig.hideWidgetDuringRunPhase && KuudraStateManager.get().isInRun()) {
                 return false;
             }
-            return true;
+            if (KuudraGeneralConfig.ProfitTrackerConfig.profitTrackerVisibility == KuudraGeneralConfig.ProfitTrackerVisibility.ALWAYS) {
+                return true;
+            }
+            return ALLOWED_AREAS.stream().anyMatch(ScoreboardUtils::isInArea);
         });
+
+        archfiend
+                .tooltip("High Class Archfiend Helmet rolls on Kuudra chests.\nW: drops doubled, L: drops deleted.")
+                .showWhen(() -> hasArchfiendRolls);
 
         // [Session] button
         sessionOption
@@ -178,6 +183,13 @@ public class KuudraProfitTrackerWidget extends HudWidget {
                 rerollsLabelColor,
                 data.rerolls, data.shardRerolls, formatCoins(data.rerollCostCoins)));
 
+        hasArchfiendRolls = data.archfiendDoubled + data.archfiendDeleted > 0;
+        long archfiendNet = data.archfiendGainCoins - data.archfiendLossCoins;
+        archfiend.text(String.format("%sArchfiend: %s%s §8(§a%sW§8/§c%sL§8)",
+                chestsLabelColor,
+                archfiendNet >= 0 ? "§a+" : "§c-", formatCoins(Math.abs(archfiendNet)),
+                data.archfiendDoubled, data.archfiendDeleted));
+
         var avgTimeSeconds = data.averageRunMillis() / 1000.0;
         avg.text(String.format("%sAvg Time: %s%s",
                 avgTimeLabelColor,
@@ -210,6 +222,7 @@ public class KuudraProfitTrackerWidget extends HudWidget {
                 case RUNS -> orderedLines.add(runs);
                 case CHESTS -> orderedLines.add(chests);
                 case REROLLS -> orderedLines.add(rerolls);
+                case ARCHFIEND -> orderedLines.add(archfiend);
                 case AVG_TIME -> orderedLines.add(avg);
                 case BEST_TIME -> orderedLines.add(bestTime);
                 case TIME -> orderedLines.add(totalTime);

@@ -23,6 +23,7 @@ public class BackboneWidget extends HudWidget {
         );
 
         setEnabledSupplier(() -> PhaseFourConfig.backboneAlert);
+        setConfigTarget(PhaseFourConfig.class, "backboneAlert");
         setVisibilityCondition(manager::shouldDisplay);
 
         setExampleLines(HudLine.of("§8[§c||||||||§7||||||||||||§8] §b40%"));

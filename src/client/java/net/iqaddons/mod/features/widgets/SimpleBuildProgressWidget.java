@@ -36,6 +36,7 @@ public class SimpleBuildProgressWidget extends HudWidget {
                 .showWhen(() -> stateManager.phase() == KuudraPhase.BUILD || hasActiveCountdown());
 
         setEnabledSupplier(BuildProgressOverlayUtil::isSimpleOverlayEnabled);
+        setConfigTarget(PhaseTwoConfig.class, "buildProgressOverlay");
         setVisibilityCondition(() -> {
             KuudraPhase phase = stateManager.phase();
             if (phase == KuudraPhase.BUILD) return true;

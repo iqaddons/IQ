@@ -44,7 +44,7 @@ public final class SupplyHitboxTest implements FabricClientGameTest {
         try (var world = context.worldBuilder().create()) {
             context.runOnClient(client -> {
                 var feature = new SupplyGiantHitboxAlertFeature();
-                var oldStyle = PhaseOneConfig.supplyGiantHitboxStyle;
+                var oldStyle = PhaseOneConfig.SupplyGiantHitboxConfig.supplyGiantHitboxStyle;
                 var oldPos = client.player.position();
                 var giant = new Giant(EntityTypes.GIANT, client.level);
                 giant.setId(987654);
@@ -85,7 +85,7 @@ public final class SupplyHitboxTest implements FabricClientGameTest {
                             });
                     var event = new WorldRenderEvent(collector, null, new PoseStack(), camera, client.getDeltaTracker());
                     for (var style : WorldRenderUtils.RenderStyle.values()) {
-                        PhaseOneConfig.supplyGiantHitboxStyle = style;
+                        PhaseOneConfig.SupplyGiantHitboxConfig.supplyGiantHitboxStyle = style;
                         var batch = WorldOverlayBatch.begin(Vec3.ZERO);
                         outlines[0] = 0;
                         try {
@@ -98,10 +98,24 @@ public final class SupplyHitboxTest implements FabricClientGameTest {
                             WorldOverlayBatch.end(batch);
                         }
                     }
-                    client.player.setPos(giant.getBoundingBox().maxX + 0.1, 60, 0);
+                    // Pearl hit box = 1.8 giant + 0.3 margin; spawn side offset 0.16 makes the band yaw dependent.
+                    client.player.setPos(giant.getX() + 1.8 + 0.3 - 0.16 - 0.02, 60, 0);
+                    EventBus.post(ClientTickEvent.create(client));
+                    check(field(feature, "highlightedAlertLevel").toString().equals("PRIMARY"),
+                            "Pearl spawn inside the hit margin for every yaw must need a double pearl");
+                    client.player.setPos(giant.getX() + 1.8 + 0.3 + 0.3 + 0.02, 60, 0);
+                    EventBus.post(ClientTickEvent.create(client));
+                    check((int) field(feature, "highlightedGiantId") == -1,
+                            "Body fully outside the hit box must not warn");
+                    // Feet inside the top of the hit box, pearl spawn above it.
+                    client.player.setPos(0, 60 + 11.7 + 0.3 - 0.5, 0);
                     EventBus.post(ClientTickEvent.create(client));
                     check(field(feature, "highlightedAlertLevel").toString().equals("SECONDARY"),
-                            "Body intersection with eyes outside must give the possible warning");
+                            "Hit box at the player's feet must give the possible warning");
+                    client.player.setPos(giant.getX() + 1.8 + 0.3, 60, 0);
+                    EventBus.post(ClientTickEvent.create(client));
+                    check(field(feature, "highlightedAlertLevel").toString().equals("SECONDARY"),
+                            "Yaw-dependent pearl spawn must give the possible warning");
                     check(((Component) field(client.gui.hud, "subtitle")).getString().equals("§fPossible Double Pearl"), "Moving from eyes to body must update the persistent subtitle immediately");
                     EventBus.post(new SupplyProgressEvent(null, null, "20%", 20));
                     check(((Component) field(client.gui.hud, "subtitle")).getString().equals("§fPossible Double Pearl"), "Body warning belongs in subtitle during collection");
@@ -113,6 +127,13 @@ public final class SupplyHitboxTest implements FabricClientGameTest {
                     check(subtitleEmpty(client.gui.hud), "Inactive collection must not issue a warning");
                     EventBus.post(new SupplyProgressEvent(null, null, "5%", 5));
                     check(((Component) field(client.gui.hud, "subtitle")).getString().equals("§fPossible Double Pearl"), "A new collection must warn even with unchanged collision");
+                    PhaseOneConfig.SupplyGiantHitboxConfig.supplyGiantHitboxTitle = false;
+                    EventBus.post(ClientTickEvent.create(client));
+                    check(subtitleEmpty(client.gui.hud), "Disabling the title option must remove the subtitle");
+                    check((int) field(feature, "highlightedGiantId") == giant.getId(), "Disabling the title must keep the highlight");
+                    PhaseOneConfig.SupplyGiantHitboxConfig.supplyGiantHitboxTitle = true;
+                    EventBus.post(ClientTickEvent.create(client));
+                    check(!subtitleEmpty(client.gui.hud), "Re-enabling the title option must restore the subtitle");
                     client.player.setPos(20, 60, 20);
                     EventBus.post(ClientTickEvent.create(client));
                     check((int) field(feature, "highlightedGiantId") == -1,
@@ -182,8 +203,8 @@ public final class SupplyHitboxTest implements FabricClientGameTest {
                             var phaseCapture = new GeometryPhaseCapture();
                             var batch = WorldOverlayBatch.begin(Vec3.ZERO, phaseCapture);
                             try {
-                                invoke(waypoint, "renderInteractionHitbox", new Class<?>[]{WorldRenderEvent.class, Zombie.class, RenderColor.class, RenderColor.class},
-                                        event, zombie, RenderColor.red, RenderColor.green);
+                                invoke(waypoint, "renderInteractionHitbox", new Class<?>[]{WorldRenderEvent.class, AABB.class, RenderColor.class, RenderColor.class},
+                                        event, zombie.getBoundingBox(), RenderColor.red, RenderColor.green);
                                 check(outlines[0] == 0 && batch.pendingCommandCount() == expectedBoxes * 2,
                                         "Interaction box fill and outline must both use the through-wall batch");
                                 batch.flush(collector);
@@ -206,7 +227,8 @@ public final class SupplyHitboxTest implements FabricClientGameTest {
                     feature.deactivate();
                     giant.discard();
                     client.player.setPos(oldPos);
-                    PhaseOneConfig.supplyGiantHitboxStyle = oldStyle;
+                    PhaseOneConfig.SupplyGiantHitboxConfig.supplyGiantHitboxStyle = oldStyle;
+                    PhaseOneConfig.SupplyGiantHitboxConfig.supplyGiantHitboxTitle = true;
                 }
             });
         }

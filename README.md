@@ -368,7 +368,7 @@ Additional clutter-reduction options for cleaner gameplay.
 - Use **OpenGL** for the NanoVG configuration screens and modern HUD. Vulkan is not supported by NanoVG; IQ displays an explanation when opening its configuration and uses the classic HUD as a fallback.
 - Resourceful Config 5.0.0, Kotlin and the Hypixel Mod API are bundled. Mod Menu 20.0.2 is optional.
 
-Build with `./gradlew build`. The distribution is `build/libs/iq-1.0.4+mc26.2.jar`.
+Build with `./gradlew build`. The distribution is `build/libs/iq-1.0.5+mc26.2.jar`.
 
 Validation:
 

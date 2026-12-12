@@ -11,6 +11,7 @@ import net.iqaddons.mod.hud.element.HudWidget;
 import net.iqaddons.mod.hud.element.HudAnchor;
 import net.iqaddons.mod.nanovg.IqNanoVgRenderable;
 import net.iqaddons.mod.nanovg.rendering.renderer.Renderer2D;
+import net.iqaddons.mod.screen.IQConfigScreen;
 import net.iqaddons.mod.screen.nano.IqNanoGlobalConfigScreen;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -19,9 +20,10 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.lwjgl.glfw.GLFW;
+import com.mojang.blaze3d.platform.InputConstants;
 
 import java.awt.*;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -139,6 +141,7 @@ public class HudEditScreen extends Screen implements IqNanoVgRenderable {
 
         List<HelpLine> helpLines = List.of(
                 new HelpLine("Mouse", "Drag to move widget"),
+                new HelpLine("Config", "[Right-click] Open widget settings"),
                 new HelpLine("Scale", "Scroll / + / -"),
                 new HelpLine("Position", "Arrow keys (Shift x5)"),
                 new HelpLine("Toggles", "[G] Grid | [S] Snap | [Y] Guides | [A] Align"),
@@ -229,7 +232,7 @@ public class HudEditScreen extends Screen implements IqNanoVgRenderable {
         if (closing) return true;
         if (isHudStyleSwapPending()) return true;
 
-        if (click.button() == 0) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             if (isMouseOverHudStyleButton(click.x(), click.y())) {
                 requestHudStyleToggle();
                 return true;
@@ -248,7 +251,30 @@ public class HudEditScreen extends Screen implements IqNanoVgRenderable {
             return true;
         }
 
+        if (click.button() == InputConstants.MOUSE_BUTTON_RIGHT) {
+            HudElement target = findElementAt(click.x(), click.y());
+            if (target instanceof HudWidget widget) {
+                openWidgetConfig(widget);
+                return true;
+            }
+        }
+
         return super.mouseClicked(click, doubled);
+    }
+
+    private void openWidgetConfig(@NotNull HudWidget widget) {
+        if (minecraft == null) return;
+
+        setDragging(false);
+        clearSelection();
+        HudManager.get().saveConfig();
+
+        Field field = widget.getConfigField();
+        Screen config = field != null
+                ? IQConfigScreen.atField(this, field)
+                : new IQConfigScreen(this);
+        log.debug("Opening config for widget {} (field: {})", widget.getId(), field != null ? field.getName() : "none");
+        minecraft.gui.setScreen(config);
     }
 
     private void renderHudStyleButton(@NotNull GuiGraphicsExtractor context, double mouseX, double mouseY) {
@@ -340,7 +366,7 @@ public class HudEditScreen extends Screen implements IqNanoVgRenderable {
         if (closing) return true;
         if (isHudStyleSwapPending()) return true;
 
-        if (isDragging() && selectedElement != null && click.button() == 0) {
+        if (isDragging() && selectedElement != null && click.button() == InputConstants.MOUSE_BUTTON_LEFT) {
             int[] screen = HudAnchor.getScreenDimensions();
             float dx = HudAnchor.scaleDeltaX((float) offsetX, screen[0]);
             float dy = HudAnchor.scaleDeltaY((float) offsetY, screen[1]);
@@ -402,7 +428,7 @@ public class HudEditScreen extends Screen implements IqNanoVgRenderable {
     public boolean mouseReleased(MouseButtonEvent click) {
         if (closing) return true;
 
-        if (click.button() == 0 && isDragging()) {
+        if (click.button() == InputConstants.MOUSE_BUTTON_LEFT && isDragging()) {
             setDragging(false);
             activeAlignmentGuides.clear();
             if (selectedElement instanceof HudWidget widget) {
@@ -434,7 +460,7 @@ public class HudEditScreen extends Screen implements IqNanoVgRenderable {
         if (isHudStyleSwapPending()) return true;
 
         int keyCode = input.key();
-        if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+        if (keyCode == InputConstants.KEY_ESCAPE) {
             onClose();
             return true;
         }
@@ -442,42 +468,42 @@ public class HudEditScreen extends Screen implements IqNanoVgRenderable {
         boolean shift = input.hasShiftDown();
         float step = shift ? POSITION_STEP_FAST : POSITION_STEP;
 
-        if (input.hasControlDown() && keyCode == GLFW.GLFW_KEY_R) {
+        if (input.hasControlDown() && keyCode == InputConstants.KEY_R) {
             resetAllElementsToDefaults();
             return true;
         }
 
         if (selectedElement != null) {
             switch (keyCode) {
-                case GLFW.GLFW_KEY_UP -> {
+                case InputConstants.KEY_UP -> {
                     moveElement(0, -step);
                     return true;
                 }
-                case GLFW.GLFW_KEY_DOWN -> {
+                case InputConstants.KEY_DOWN -> {
                     moveElement(0, step);
                     return true;
                 }
-                case GLFW.GLFW_KEY_LEFT -> {
+                case InputConstants.KEY_LEFT -> {
                     moveElement(-step, 0);
                     return true;
                 }
-                case GLFW.GLFW_KEY_RIGHT -> {
+                case InputConstants.KEY_RIGHT -> {
                     moveElement(step, 0);
                     return true;
                 }
-                case GLFW.GLFW_KEY_R -> {
+                case InputConstants.KEY_R -> {
                     resetSelectedElement();
                     return true;
                 }
-                case GLFW.GLFW_KEY_C -> {
+                case InputConstants.KEY_C -> {
                     centerSelectedElement();
                     return true;
                 }
-                case GLFW.GLFW_KEY_KP_ADD, GLFW.GLFW_KEY_EQUAL -> {
+                case InputConstants.KEY_ADD, InputConstants.KEY_EQUALS -> {
                     adjustSelectedScale(SCALE_STEP);
                     return true;
                 }
-                case GLFW.GLFW_KEY_KP_SUBTRACT, GLFW.GLFW_KEY_MINUS -> {
+                case InputConstants.KEY_MINUS -> {
                     adjustSelectedScale(-SCALE_STEP);
                     return true;
                 }
@@ -485,26 +511,26 @@ public class HudEditScreen extends Screen implements IqNanoVgRenderable {
         }
 
         switch (keyCode) {
-            case GLFW.GLFW_KEY_G -> {
+            case InputConstants.KEY_G -> {
                 showGrid = !showGrid;
                 return true;
             }
-            case GLFW.GLFW_KEY_S -> {
+            case InputConstants.KEY_S -> {
                 snapToGrid = !snapToGrid;
                 return true;
             }
-            case GLFW.GLFW_KEY_Y -> {
+            case InputConstants.KEY_Y -> {
                 HudManager.get().toggleCenterGuides();
                 return true;
             }
-            case GLFW.GLFW_KEY_A -> {
+            case InputConstants.KEY_A -> {
                 alignmentHelperEnabled = !alignmentHelperEnabled;
                 if (!alignmentHelperEnabled) {
                     activeAlignmentGuides.clear();
                 }
                 return true;
             }
-            case GLFW.GLFW_KEY_T -> {
+            case InputConstants.KEY_T -> {
                 resetAllElementsToTopLeft();
                 return true;
             }

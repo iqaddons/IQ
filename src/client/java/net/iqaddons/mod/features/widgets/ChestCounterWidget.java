@@ -54,6 +54,7 @@ public class ChestCounterWidget extends HudWidget {
         );
 
         setEnabledSupplier(() -> KuudraGeneralConfig.chestCounterTracker);
+        setConfigTarget(KuudraGeneralConfig.class, "chestCounterTracker");
         setVisibilityCondition(() -> {
             if (ChestCounterManager.get().getChests() <= 0) return false;
             if (KuudraGeneralConfig.ChestCounterConfig.chestCounterVisibility == KuudraGeneralConfig.ChestCounterVisibility.ALWAYS) {

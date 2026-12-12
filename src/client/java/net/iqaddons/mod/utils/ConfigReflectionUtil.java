@@ -1,5 +1,7 @@
 package net.iqaddons.mod.utils;
 
+import net.iqaddons.mod.config.CollapsibleSeparators;
+import net.iqaddons.mod.config.SubOptionOf;
 import com.teamresourceful.resourcefulconfig.api.annotations.*;
 import lombok.experimental.UtilityClass;
 import lombok.extern.slf4j.Slf4j;
@@ -13,7 +15,11 @@ import org.jetbrains.annotations.Nullable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -42,6 +48,9 @@ public class ConfigReflectionUtil {
 
     private List<ConfigEntryModel> processClass(Class<?> cls) {
         List<ConfigEntryModel> entries = new ArrayList<>();
+        // Which field each entry came from, so feature cards can be put together after the loop.
+        Map<ConfigEntryModel, Field> sources = new IdentityHashMap<>();
+
         for (Field field : cls.getDeclaredFields()) {
             field.setAccessible(true);
 
@@ -54,9 +63,11 @@ public class ConfigReflectionUtil {
                 Comment cmt = field.getAnnotation(Comment.class);
                 try {
                     Runnable action = (Runnable) field.get(null);
-                    entries.add(ConfigEntryModel.button(
+                    ConfigEntryModel model = ConfigEntryModel.button(
                             button.title(), button.text(),
-                            normalizeComment(cmt != null ? cmt.value() : null), action));
+                            normalizeComment(cmt != null ? cmt.value() : null), action);
+                    entries.add(model);
+                    sources.put(model, field);
                 } catch (Exception e) {
                     log.warn("Failed to read button field '{}'", field.getName(), e);
                 }
@@ -82,23 +93,182 @@ public class ConfigReflectionUtil {
             if (isConfigObject) {
                 if (sep != null) entries.add(ConfigEntryModel.separator(sep.value()));
                 List<ConfigEntryModel> children = processClass(field.getType());
-                entries.add(ConfigEntryModel.sectionHeader(
+                ConfigEntryModel model = ConfigEntryModel.sectionHeader(
                         label,
                         description,
                         resolveDescriptionSupplier(field),
                         resolveVisibilitySupplier(field),
                         children
-                ));
+                );
+                entries.add(model);
+                sources.put(model, field);
                 continue;
             }
 
             // ── Regular entry ─────────────────────────────────────────────
             if (sep != null) entries.add(ConfigEntryModel.separator(sep.value()));
             ConfigEntryModel model = buildEntry(field, label, description);
-            if (model != null) entries.add(model);
+            if (model != null) {
+                entries.add(model);
+                sources.put(model, field);
+            }
         }
 
-        return mergeSectionGroups(entries);
+        entries = buildFeatureCards(entries, sources);
+        if (cls.isAnnotationPresent(CollapsibleSeparators.class)) entries = collapseSeparators(entries);
+        return entries;
+    }
+
+    // ── Feature cards ─────────────────────────────────────────────────────
+
+    /**
+     * Config objects whose toggle has a name the generic rule (x / xEnabled / enableX) does not find.
+     */
+    private static final Map<String, String> CARD_PARENTS = Map.ofEntries(
+            Map.entry("splitColorConfig", "customSplits"),
+            Map.entry("customSplitsBenchmarks", "customSplits"),
+            Map.entry("profitTrackerColorConfig", "kuudraProfitTracker"),
+            Map.entry("profitTrackerConfig", "kuudraProfitTracker"),
+            Map.entry("kuudraHitbox", "enabled"),
+            Map.entry("autoPearlRefill", "pearlRefillingEnabled"),
+            Map.entry("pearlWaypointAimConfig", "pearlWaypointAssist"),
+            Map.entry("sneakBuildConfig", "autoSneakInBuildEnabled"),
+            Map.entry("kuudraHealthWidgetConfig", "kuudraHealthDisplay"),
+            Map.entry("kuudraHealthColorConfig", "kuudraHealth"),
+            Map.entry("chestCounterConfig", "chestCounterTracker"),
+            Map.entry("supplyTimesConfig", "supplyTimers"),
+            Map.entry("supplyGiantHitboxConfig", "supplyGiantHitboxAlert"),
+            Map.entry("kuudraDistanceConfig", "kuudraDistanceDisplay")
+    );
+
+    /** Config objects that stay their own sub-section inside the card instead of being opened flat. */
+    private static final Set<String> NESTED_CARD_OBJECTS = Set.of(
+            "splitColorConfig", "customSplitsBenchmarks", "profitTrackerColorConfig"
+    );
+
+    /**
+     * Puts each feature toggle and its options in one card: the toggle's "X Config" object and every
+     * {@link SubOptionOf} field open below the toggle. A config object with no toggle of its own whose
+     * first option is {@code enable}/{@code enabled} becomes a card driven by that option.
+     *
+     * <p>Display only: fields keep their class, id and saved value.
+     */
+    private List<ConfigEntryModel> buildFeatureCards(List<ConfigEntryModel> entries, Map<ConfigEntryModel, Field> sources) {
+        Map<String, ConfigEntryModel> toggles = new HashMap<>();
+        for (ConfigEntryModel entry : entries) {
+            Field field = sources.get(entry);
+            if (field != null && entry.getType() == EntryType.BOOLEAN) toggles.put(field.getName(), entry);
+        }
+
+        Map<ConfigEntryModel, List<ConfigEntryModel>> subOptions = new IdentityHashMap<>();
+        Map<ConfigEntryModel, List<ConfigEntryModel>> flatOptions = new IdentityHashMap<>();
+        Map<ConfigEntryModel, List<ConfigEntryModel>> nestedOptions = new IdentityHashMap<>();
+        List<ConfigEntryModel> result = new ArrayList<>();
+
+        for (ConfigEntryModel entry : entries) {
+            Field field = sources.get(entry);
+            if (field == null) {
+                result.add(entry);
+                continue;
+            }
+
+            SubOptionOf subOption = field.getAnnotation(SubOptionOf.class);
+            ConfigEntryModel subParent = subOption != null ? toggles.get(subOption.value()) : null;
+            if (subParent != null && subParent != entry) {
+                subOptions.computeIfAbsent(subParent, k -> new ArrayList<>()).add(entry);
+                continue;
+            }
+
+            if (entry.getType() != EntryType.SECTION_HEADER) {
+                result.add(entry);
+                continue;
+            }
+
+            ConfigEntryModel parent = toggles.get(cardParentName(field));
+            if (parent != null) {
+                List<ConfigEntryModel> children = entry.getChildren() != null ? entry.getChildren() : List.of();
+                if (NESTED_CARD_OBJECTS.contains(field.getName())) {
+                    // Inside the card it shows whenever the card is open, so it drops the toggle check.
+                    nestedOptions.computeIfAbsent(parent, k -> new ArrayList<>()).add(ConfigEntryModel.sectionHeader(
+                            entry.getLabel(), entry.getDescription(), entry.getDescriptionSupplier(), null, children));
+                } else {
+                    flatOptions.computeIfAbsent(parent, k -> new ArrayList<>()).addAll(children);
+                }
+                continue;
+            }
+
+            result.add(enableOptionCard(entry));
+        }
+
+        for (ConfigEntryModel card : result) {
+            List<ConfigEntryModel> children = new ArrayList<>();
+            children.addAll(subOptions.getOrDefault(card, List.of()));
+            children.addAll(flatOptions.getOrDefault(card, List.of()));
+            children.addAll(nestedOptions.getOrDefault(card, List.of()));
+            if (!children.isEmpty()) card.attachChildren(children);
+        }
+        return result;
+    }
+
+    /** A toggle-less config object whose first option turns it on becomes a card for that option. */
+    private ConfigEntryModel enableOptionCard(ConfigEntryModel section) {
+        List<ConfigEntryModel> children = section.getChildren();
+        if (children == null || children.isEmpty()) return section;
+        ConfigEntryModel first = children.get(0);
+        Field enableField = first.getField();
+        if (first.getType() != EntryType.BOOLEAN || enableField == null) return section;
+        if (!"enable".equals(enableField.getName()) && !"enabled".equals(enableField.getName())) return section;
+
+        ConfigEntryModel card = ConfigEntryModel.builder()
+                .type(EntryType.BOOLEAN)
+                .label(section.getLabel())
+                .description(section.getDescription())
+                .descriptionSupplier(section.getDescriptionSupplier())
+                .visibilitySupplier(section.getVisibilitySupplier())
+                .field(enableField)
+                .build();
+        List<ConfigEntryModel> rest = children.subList(1, children.size());
+        if (!rest.isEmpty()) card.attachChildren(rest);
+        return card;
+    }
+
+    private @Nullable String cardParentName(Field field) {
+        String name = field.getName();
+        String mapped = CARD_PARENTS.get(name);
+        if (mapped != null) return mapped;
+        if (!name.endsWith("Config")) return null;
+        String base = name.substring(0, name.length() - "Config".length());
+        Field toggle = findBooleanField(field.getDeclaringClass(), base, base + "Enabled", "enable" + capitalize(base));
+        return toggle != null ? toggle.getName() : null;
+    }
+
+    /** Turns each separator and the entries after it (up to the next separator) into a sub-section. */
+    private List<ConfigEntryModel> collapseSeparators(List<ConfigEntryModel> entries) {
+        List<ConfigEntryModel> result = new ArrayList<>();
+        String groupLabel = null;
+        List<ConfigEntryModel> group = new ArrayList<>();
+        for (ConfigEntryModel entry : entries) {
+            if (entry.getType() == EntryType.SEPARATOR) {
+                flushGroup(result, groupLabel, group);
+                groupLabel = entry.getSeparatorLabel();
+                group = new ArrayList<>();
+            } else if (groupLabel == null) {
+                result.add(entry);
+            } else {
+                group.add(entry);
+            }
+        }
+        flushGroup(result, groupLabel, group);
+        return result;
+    }
+
+    private void flushGroup(List<ConfigEntryModel> result, @Nullable String label, List<ConfigEntryModel> group) {
+        if (label == null || group.isEmpty()) return;
+        List<ConfigEntryModel> children = List.copyOf(group);
+        // The group hides when every entry in it is hidden by its own visibility condition.
+        Supplier<Boolean> visibility = () -> children.stream().anyMatch(child -> child.getVisibilitySupplier() == null
+                || Boolean.TRUE.equals(child.getVisibilitySupplier().get()));
+        result.add(ConfigEntryModel.sectionHeader(label, null, null, visibility, children));
     }
 
     private @Nullable ConfigEntryModel buildEntry(Field field, String label, String description) {
@@ -157,6 +327,7 @@ public class ConfigReflectionUtil {
             return ConfigEntryModel.builder()
                     .type(st).label(label).description(description)
                     .field(field).rangeMin(min).rangeMax(max)
+                    .numberOnly(field.isAnnotationPresent(net.iqaddons.mod.config.NumberField.class))
                     .visibilitySupplier(visibilitySupplier).build();
         }
 
@@ -237,53 +408,6 @@ public class ConfigReflectionUtil {
             }
         }
         return null;
-    }
-
-    private List<ConfigEntryModel> mergeSectionGroups(List<ConfigEntryModel> entries) {
-        List<ConfigEntryModel> merged = new ArrayList<>();
-        for (ConfigEntryModel entry : entries) {
-            if (isSection(entry, "Pace Splits Benchmarks")
-                    && !merged.isEmpty()
-                    && isSection(merged.get(merged.size() - 1), "Split Time Colors")) {
-                ConfigEntryModel previous = merged.remove(merged.size() - 1);
-                List<ConfigEntryModel> children = new ArrayList<>();
-                children.add(previous);
-                children.add(entry);
-                merged.add(ConfigEntryModel.sectionHeader(
-                        "Kuudra Splits Config",
-                        firstNonBlank(previous.getDescription(), entry.getDescription()),
-                        null,
-                        previous.getVisibilitySupplier(),
-                        children
-                ));
-            } else if (isSection(entry, "Profit Tracker Config")
-                    && !merged.isEmpty()
-                    && isSection(merged.get(merged.size() - 1), "Profit Tracker Colors")) {
-                ConfigEntryModel previous = merged.remove(merged.size() - 1);
-                List<ConfigEntryModel> children = new ArrayList<>();
-                children.add(previous);
-                if (entry.getChildren() != null) children.addAll(entry.getChildren());
-                merged.add(ConfigEntryModel.sectionHeader(
-                        "Profit Tracker Config",
-                        entry.getDescription(),
-                        null,
-                        previous.getVisibilitySupplier(),
-                        children
-                ));
-            } else {
-                merged.add(entry);
-            }
-        }
-        return merged;
-    }
-
-    private boolean isSection(ConfigEntryModel entry, String label) {
-        return entry.getType() == EntryType.SECTION_HEADER && label.equals(entry.getLabel());
-    }
-
-    private String firstNonBlank(@Nullable String first, @Nullable String second) {
-        if (first != null && !first.isBlank()) return first;
-        return second != null ? second : "";
     }
 
     private double defaultNumericMax(Field field, Class<?> type) {

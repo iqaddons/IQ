@@ -63,9 +63,18 @@ public final class ProfitTrackerDisplayManager {
         appendUnique(active, normalizedActive, seen);
         appendUnique(inactive, normalizedInactive, seen);
 
+        // A line missing from a saved layout (a newer line) goes to its default place, e.g.
+        // before Tracking, instead of after it.
         for (ProfitTrackerDisplayLine line : defaultOrder()) {
             if (seen.add(line)) {
-                normalizedActive.add(line);
+                int insertAt = normalizedActive.size();
+                for (int index = 0; index < normalizedActive.size(); index++) {
+                    if (normalizedActive.get(index).ordinal() > line.ordinal()) {
+                        insertAt = index;
+                        break;
+                    }
+                }
+                normalizedActive.add(insertAt, line);
             }
         }
 

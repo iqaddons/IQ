@@ -11,19 +11,25 @@
     "EntityGlowMixin",
     "EntityTrackingPacketMixin",
     "EntityMixin",
+    "FontAnimatedBrandingMixin",
     "GuiMixin",
+    "IqNanoVgScreenMixin",
     "accessor.HudAccessor",
     "GuiScreenMixin",
     "HudClickMixin",
     "ItemUseMixin",
+    "LocalSwingPacketMixin",
     "LevelRendererMixin",
     "SubmitNodeCollectionMixin",
+    "ScreenForegroundMixin",
     "MinecraftScreenMixin",
+    "OptionsSaveMixin",
     "feature.BallistaBuildSoundMixin",
     "feature.ClientSoundEventMixin",
     "feature.FishingCastSoundMixin",
     "feature.MuteTerminatorCooldownSoundMixin",
-    "feature.RagnarockCastMixin"
+    "feature.RagnarockCastMixin",
+    "feature.HideSupplyCrateMixin"
   ],
   "injectors": {
     "defaultRequire": 1
@@ -33,6 +39,7 @@
   },
   "mixins": [
     "ConnectionMixin",
+    "BackbonePingMixin",
     "EntityGlowMixin",
     "accessor.MinecraftClientAccessor",
     "feature.FishingBooberFixMixin"

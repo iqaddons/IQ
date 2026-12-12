@@ -1,5 +1,9 @@
 package net.iqaddons.mod;
 
+import net.iqaddons.mod.chat.IqChatCommand;
+import net.iqaddons.mod.chat.IqChatManager;
+import net.iqaddons.mod.manager.NickColorManager;
+
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
@@ -82,6 +86,7 @@ public class IQModClient implements ClientModInitializer {
     public void onInitializeClient() {
         instance = this;
         IqNanoVgConfiguration.logSelectedMode();
+        net.iqaddons.mod.utils.render.IrisCompat.registerPipelines();
 
         // Snapshot class-declared defaults before any config file or migration can apply saved values.
         captureMainConfigDefaults();
@@ -108,9 +113,14 @@ public class IQModClient implements ClientModInitializer {
         registerCommands();
         registerResourceReloadHooks();
         ModrinthUpdateChecker.INSTANCE.register();
-
-//        ChunkSectionLayerMap.putFluids(ChunkSectionLayer.TRANSLUCENT, Fluids.LAVA, Fluids.FLOWING_LAVA); 26.1 changed how this works based on textures now?
-//        BlockRenderLayerMap.putFluids(BlockRenderLayer.TRANSLUCENT, Fluids.LAVA, Fluids.FLOWING_LAVA); // TODO: verify 26.1 API for fluid render layers
+        NickColorManager.INSTANCE.start();
+        registerRecordIcons();
+        net.iqaddons.mod.runs.RunsClient.INSTANCE.start();
+        net.iqaddons.mod.runs.RunRecorder.INSTANCE.start();
+        IqChatManager.INSTANCE.register();
+        net.iqaddons.mod.runs.PeriodReset.INSTANCE.register();
+        net.iqaddons.mod.runs.PeriodResults.INSTANCE.register();
+        net.iqaddons.mod.runs.PartyJoinProfile.INSTANCE.register();
 
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
             saveMainConfig();
@@ -118,10 +128,29 @@ public class IQModClient implements ClientModInitializer {
             IqNanoVgConfiguration.mode().runPreparation(IqNanoVg::dispose);
 
             DiscordRPCIntegration.INSTANCE.shutdown();
-            ModrinthUpdateChecker.INSTANCE.shutdown();
+            ModrinthUpdateChecker.INSTANCE.shutdown();            NickColorManager.INSTANCE.shutdown();
+            net.iqaddons.mod.runs.RunRecorder.INSTANCE.shutdown();
+            net.iqaddons.mod.runs.RunsClient.INSTANCE.shutdown();
+            IqChatManager.INSTANCE.shutdown();
         });
 
         log.info("IQ Mod has been initialized!");
+    }
+
+    /**
+     * Record icons before record holders' names in server chat. Runs after the mod's own chat parsing
+     * (that reads packets in ConnectionMixin), so features never see the icon.
+     */
+    private static void registerRecordIcons() {
+        net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> {
+            if (overlay || !net.iqaddons.mod.runs.WrSettings.recordIcons()) return message;
+            try {
+                return net.iqaddons.mod.render.text.RecordIcons.decorate(message);
+            } catch (RuntimeException e) {
+                log.warn("Could not add record icons to a chat message", e);
+                return message;
+            }
+        });
     }
 
     private void initializeModules(LifecycleComponent @NotNull ... components) {
@@ -590,9 +619,10 @@ public class IQModClient implements ClientModInitializer {
     }
 
     private void registerCommands() {
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
-                IQCommand.register(dispatcher)
-        );
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            IQCommand.register(dispatcher);
+            IqChatCommand.register(dispatcher);
+        });
     }
 
     public static IQModClient get() {

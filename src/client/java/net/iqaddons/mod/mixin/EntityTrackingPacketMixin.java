@@ -3,10 +3,16 @@ package net.iqaddons.mod.mixin;
 import net.iqaddons.mod.events.EventBus;
 import net.iqaddons.mod.events.impl.EntitySpawnPacketEvent;
 import net.iqaddons.mod.events.impl.EntityTrackingUpdateEvent;
+import net.iqaddons.mod.events.impl.PlayerSwingEvent;
+import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.network.protocol.game.ClientboundAddEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundMoveEntityPacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
+import net.minecraft.world.entity.EntityTypes;
+import net.iqaddons.mod.utils.pearl.PearlLandingDiagnostics;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import net.minecraft.world.entity.Entity;
@@ -28,9 +34,19 @@ public class EntityTrackingPacketMixin {
         EventBus.post(new EntitySpawnPacketEvent(
                 packet.getId(),
                 packet.getType(),
-                new Vec3(packet.getX(), packet.getY(), packet.getZ())
+                new Vec3(packet.getX(), packet.getY(), packet.getZ()),
+                packet.getMovement()
         ));
         iq$postEntityUpdate(packet.getId());
+        if (packet.getType() == EntityTypes.ENDER_PEARL) {
+            PearlLandingDiagnostics.onPearlSpawn(
+                    packet.getId(), new Vec3(packet.getX(), packet.getY(), packet.getZ()), packet.getMovement());
+        }
+    }
+
+    @Inject(method = "handleMovePlayer", at = @At("TAIL"))
+    private void iq$onMovePlayer(ClientboundPlayerPositionPacket packet, CallbackInfo ci) {
+        PearlLandingDiagnostics.onPlayerTeleport();
     }
 
     @Inject(method = "handleMoveEntity", at = @At("TAIL"))
@@ -46,6 +62,16 @@ public class EntityTrackingPacketMixin {
     @Inject(method = "handleSetEntityData", at = @At("TAIL"))
     private void iq$onSetEntityData(ClientboundSetEntityDataPacket packet, CallbackInfo ci) {
         iq$postEntityUpdate(packet.id());
+    }
+
+    @Inject(method = "handleAnimate", at = @At("TAIL"))
+    private void iq$onSwingAnimation(ClientboundAnimatePacket packet, CallbackInfo ci) {
+        // TAIL only runs on the main thread, after the packet was re-queued there.
+        if (packet.getAction() != ClientboundAnimatePacket.SWING_MAIN_HAND || iq$client.level == null) return;
+        if (!(iq$client.level.getEntity(packet.getId()) instanceof Player player)) return;
+        if (player == iq$client.player) return;
+
+        EventBus.post(new PlayerSwingEvent(player, false));
     }
 
     @Unique

@@ -30,6 +30,12 @@ public final class ProfitData {
     public long pricedItems;
     public long essence;
 
+    /** High Class Archfiend Helmet rolls: drops doubled / deleted and their coin value. */
+    public long archfiendDoubled;
+    public long archfiendDeleted;
+    public long archfiendGainCoins;
+    public long archfiendLossCoins;
+
     public long averageRunMillis() {
         if (runs <= 0) {
             return 0;
@@ -55,7 +61,8 @@ public final class ProfitData {
         return new ProfitData(
                 runs, failedRuns, totalRunMillis, bestRunMillis, chestsOpened, paidChests, freeChests,
                 rerolls, shardRerolls, grossCoins, profit, keyCostCoins,
-                rerollCostCoins, pricedItems, essence
+                rerollCostCoins, pricedItems, essence,
+                archfiendDoubled, archfiendDeleted, archfiendGainCoins, archfiendLossCoins
         );
     }
 }

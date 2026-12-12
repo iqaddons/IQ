@@ -1,5 +1,6 @@
 package net.iqaddons.mod.utils;
 
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.NotNull;
@@ -17,6 +18,7 @@ public class KuudraStunTracker {
     private volatile boolean stunnedThisRun = false;
 
     public void onChat(@NotNull String message) {
+        if (KuudraChatTriggers.isPlayerChat(message)) return;
         if (message.contains("You purchased Human Cannonball!")) {
             stunPhase = true;
             return;

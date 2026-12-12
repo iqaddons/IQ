@@ -28,6 +28,7 @@ public class FireVeilOverlayWidget extends HudWidget {
                 .showWhen(this::hasVisibleCountdown);
 
         setEnabledSupplier(() -> PhaseTwoConfig.fireVeilOverlay && PhaseTwoConfig.FireVeilOverlayConfig.abilityCountdown);
+        setConfigTarget(PhaseTwoConfig.class, "fireVeilOverlay");
         setVisibilityCondition(this::hasVisibleCountdown);
         setExampleLines(HudLine.of("§b§lFire Veil: §e§l4.83s"));
     }

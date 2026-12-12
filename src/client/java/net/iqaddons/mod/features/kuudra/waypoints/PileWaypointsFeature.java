@@ -93,7 +93,7 @@ public class PileWaypointsFeature extends KuudraFeature {
             if (PhaseOneConfig.PileWaypointsConfig.pileWaypointNames) {
                 event.drawText(pile.position().add(0.5, 2.5, 0.5),
                         Component.literal(pile.name().toUpperCase(Locale.ROOT)).withStyle(ChatFormatting.BOLD), 0.05f,
-                        true, RenderColor.fromArgb(PhaseOneConfig.PileWaypointsConfig.pileWaypointNameColor)
+                        false, RenderColor.fromArgb(PhaseOneConfig.PileWaypointsConfig.pileWaypointNameColor)
                 );
             }
         }

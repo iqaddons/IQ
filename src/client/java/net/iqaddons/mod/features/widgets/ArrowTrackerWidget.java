@@ -27,6 +27,7 @@ public class ArrowTrackerWidget extends HudWidget {
         );
 
         setEnabledSupplier(() -> Configuration.arrowTracker);
+        setConfigTarget(Configuration.class, "arrowTracker");
         setVisibilityCondition(this::shouldBeVisible);
 
         setExampleLines(HudLine.of("§f2304x §eFlint Arrow"));

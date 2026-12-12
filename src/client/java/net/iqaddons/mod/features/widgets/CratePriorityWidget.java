@@ -39,6 +39,7 @@ public class CratePriorityWidget extends HudWidget {
         );
 
         setEnabledSupplier(() -> PhaseOneConfig.cratePriority);
+        setConfigTarget(PhaseOneConfig.class, "cratePriority");
         setVisibilityCondition(() ->
                 ScoreboardUtils.isInArea(IQConstants.KUUDRA_AREA_ID)
                         || HudManager.get().isEditorOpen()

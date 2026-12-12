@@ -46,8 +46,23 @@ public class KuudraHealthFeature extends KuudraFeature {
         );
     }
 
+    // Health changes a few times per second at most; skip String.format on frames where it did not.
+    private float lastFormattedHealth = Float.NaN;
+    private boolean lastFormattedBoss;
+    private String lastFormattedText = "";
+
     private @NotNull String formatHealth(float currentHealth) {
-        if (currentPhase() == KuudraPhase.BOSS) {
+        boolean boss = currentPhase() == KuudraPhase.BOSS;
+        if (Float.compare(currentHealth, lastFormattedHealth) != 0 || boss != lastFormattedBoss) {
+            lastFormattedText = computeHealthText(currentHealth, boss);
+            lastFormattedHealth = currentHealth;
+            lastFormattedBoss = boss;
+        }
+        return lastFormattedText;
+    }
+
+    private @NotNull String computeHealthText(float currentHealth, boolean boss) {
+        if (boss) {
             float millions = currentHealth / 100f;
             return String.format(Locale.ROOT, "%.1fM/240M", millions);
         }

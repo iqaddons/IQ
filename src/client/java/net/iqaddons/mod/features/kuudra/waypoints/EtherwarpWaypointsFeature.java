@@ -14,17 +14,13 @@ import net.iqaddons.mod.model.kuudra.KuudraPhase;
 import net.iqaddons.mod.model.pearl.WaypointArea;
 import net.iqaddons.mod.utils.AreaDetectionUtil;
 import net.iqaddons.mod.utils.StringUtils;
-import net.iqaddons.mod.utils.pearl.PearlImpactProjector;
+import net.iqaddons.mod.utils.pearl.PearlServerLanding;
 import net.iqaddons.mod.utils.render.RenderColor;
 import net.iqaddons.mod.utils.render.WorldRenderUtils;
-import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.BlockHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
@@ -45,7 +41,8 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
     private static final int SIMULATION_TICKS = 90;
     private static final double SPAWN_DISTANCE = 8.0;
     private static final double DEBUG_DISTANCE = 32.0;
-    private static final int LANDING_CONFIRM_UPDATES = 2;
+    /** Hypixel uses the modern sneaking eye (pearl spawn packets show feet + 1.27); etherwarp needs sneaking. */
+    private static final double SERVER_SNEAK_EYE_HEIGHT = 1.27;
     private static final int OUTSIDE_CANCEL_UPDATES = 2;
     private static final float TOP_OUTLINE_WIDTH = 1.8f;
     private static final float TARGET_RADIUS = 0.42f;
@@ -77,12 +74,9 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
     private @NotNull String activeCratePriorityDestination = "";
     private long activeCratePriorityUntilTick = 0L;
     private @Nullable Vec3 predictedPlayerLanding = null;
-    private @Nullable Vec3 predictedRawPlayerLanding = null;
-    private @Nullable Vec3 pendingPlayerLanding = null;
-    private @Nullable Vec3 pendingRawPlayerLanding = null;
-    private int pendingLandingUpdates = 0;
     private int outsidePredictionUpdates = 0;
     private boolean hasConfirmedLanding = false;
+    private boolean predictionFromSpawnPacket = false;
 
     public EtherwarpWaypointsFeature() {
         super(
@@ -139,7 +133,6 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
         if (trackedPearlId > 0 && event.tickCount() - trackedPearlStartedTick > PEARL_TRACK_TIMEOUT_TICKS) {
             log.info("Etherwarp Waypoints: pearl tracking timed out id={}", trackedPearlId);
             trackedPearlId = -1;
-            clearPendingPrediction();
         }
 
         if (!activeAreaName.isBlank() && event.tickCount() > activeAreaUntilTick) {
@@ -170,6 +163,18 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
             return;
         }
         considerPearl(event.entityId(), event.position(), "packet");
+        if (trackedPearlId != event.entityId() || event.movement().lengthSqr() < 1.0E-10) {
+            return;
+        }
+
+        // The spawn packet carries the server's own position and velocity; later client copies are interpolated
+        // and run modern physics, so this is the only state the prediction is built from.
+        Vec3 start = PearlServerLanding.unbiasSpawnPosition(event.position());
+        LandingPrediction prediction = predictLanding(start, event.movement());
+        if (prediction != null) {
+            predictionFromSpawnPacket = true;
+            acceptPrediction(prediction, "spawn-packet", true);
+        }
     }
 
     private void scanPearls() {
@@ -216,9 +221,8 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
         trackedPearlStartedTick = lastTick;
         activeAreaName = previewArea;
         activeAreaUntilTick = lastTick + TARGET_ACTIVE_TICKS;
-        predictedPlayerLanding = landingBoundsFor(previewArea).center(spawn.y());
-        pendingPlayerLanding = null;
-        pendingLandingUpdates = 0;
+        predictedPlayerLanding = landingBoundsFor(previewArea).center(mc.player.position().y());
+        predictionFromSpawnPacket = false;
         outsidePredictionUpdates = 0;
         hasConfirmedLanding = false;
         log.info("Etherwarp Waypoints: tracking {} pearl id={} source={} phase={} spawn={}, fallbackLanding={}, waiting for trajectory confirmation", previewArea, trackedPearlId, source, phase, spawn, predictedPlayerLanding);
@@ -234,7 +238,9 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
     }
 
     private void refineTrackedPearl(@NotNull Entity entity, @NotNull String source) {
-        if (mc.level == null) {
+        // Exact server state already used, or a fallback landing already locked: client-side pearl updates are
+        // interpolated and would only shake the waypoints sideways.
+        if (mc.level == null || predictionFromSpawnPacket || hasConfirmedLanding) {
             return;
         }
 
@@ -242,16 +248,16 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
         if (prediction == null) {
             return;
         }
+        acceptPrediction(prediction, source, false);
+    }
 
+    private void acceptPrediction(@NotNull LandingPrediction prediction, @NotNull String source, boolean exact) {
+        Vec3 landing = prediction.playerLanding();
         Bounds2D landingBounds = landingBoundsFor(activeAreaName);
-        if (!landingBounds.contains(prediction.snappedPlayerLanding().x(), prediction.snappedPlayerLanding().z())) {
-            if (hasConfirmedLanding) {
-                return;
-            }
-
+        if (!landingBounds.contains(landing.x(), landing.z())) {
             outsidePredictionUpdates++;
-            if (outsidePredictionUpdates >= OUTSIDE_CANCEL_UPDATES) {
-                log.info("Etherwarp Waypoints: {} pearl landing outside pile area raw={} blockCenter={} from {}, cancelling targets", activeAreaName, prediction.rawHit(), prediction.snappedPlayerLanding(), source);
+            if (exact || outsidePredictionUpdates >= OUTSIDE_CANCEL_UPDATES) {
+                log.info("Etherwarp Waypoints: {} pearl landing outside pile area raw={} landing={} from {}, cancelling targets", activeAreaName, prediction.rawHit(), landing, source);
                 activeAreaName = "";
                 activeAreaUntilTick = 0L;
                 trackedPearlId = -1;
@@ -262,7 +268,9 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
 
         outsidePredictionUpdates = 0;
         activeAreaUntilTick = lastTick + TARGET_ACTIVE_TICKS;
-        updatePredictedLanding(prediction.snappedPlayerLanding(), prediction.rawHit(), source);
+        predictedPlayerLanding = landing;
+        hasConfirmedLanding = true;
+        log.info("Etherwarp Waypoints: {} pearl landing source={} impact={} landing={}", activeAreaName, source, prediction.rawHit(), landing);
     }
 
     @Override
@@ -294,46 +302,16 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
             return position;
         }
 
-        Vec3 landing = selectRenderLanding(position);
+        Vec3 landing = predictedPlayerLanding;
         if (landing == null) {
             return position;
         }
 
+        // Etherwarp is cast by the server from the sneaking eye at the landing spot. Shift the marker so the
+        // direction from the current camera to it equals the direction from that future eye to the real target.
         Vec3 playerPos = mc.player.position();
-        Vec3 offsetFromFuturePlayer = position.subtract(landing);
-        return playerPos.add(offsetFromFuturePlayer);
-    }
-
-    private @Nullable Vec3 selectRenderLanding(@NotNull Vec3 targetPosition) {
-        Vec3 snappedLanding = predictedPlayerLanding;
-        if (snappedLanding == null) {
-            return null;
-        }
-
-        Vec3 rawLanding = predictedRawPlayerLanding;
-        if (rawLanding != null && futureAimHitsTarget(rawLanding, targetPosition)) {
-            return rawLanding;
-        }
-
-        return snappedLanding;
-    }
-
-    private boolean futureAimHitsTarget(@NotNull Vec3 landing, @NotNull Vec3 targetPosition) {
-        if (mc.level == null || mc.player == null) {
-            return false;
-        }
-
-        Vec3 futureEye = landing.add(0.0, mc.player.getEyeHeight(), 0.0);
-        Vec3 targetCenter = getVisualCenter(getEtherwarpRenderBox(targetPosition));
-        BlockHitResult hit = mc.level.clip(new ClipContext(
-                futureEye,
-                targetCenter,
-                ClipContext.Block.COLLIDER,
-                ClipContext.Fluid.NONE,
-                mc.player
-        ));
-        return hit.getType() == HitResult.Type.BLOCK
-                && hit.getBlockPos().equals(BlockPos.containing(targetPosition));
+        Vec3 offsetFromFutureEye = position.subtract(landing.add(0.0, SERVER_SNEAK_EYE_HEIGHT, 0.0));
+        return playerPos.add(0.0, mc.player.getEyeHeight(), 0.0).add(offsetFromFutureEye);
     }
 
     @Override
@@ -383,8 +361,8 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
                 event.drawOutline(box, true, color, TOP_OUTLINE_WIDTH);
             }
             case BLOCK_OUTLINE -> event.drawOutline(box, true, color, TOP_OUTLINE_WIDTH);
-            case SQUARE -> event.drawBillboardSquareOutline(center, TARGET_RADIUS * 2.0f, true, color);
-            case CIRCLE -> event.drawThickBillboardCircleOutline(center, TARGET_RADIUS, TARGET_THICKNESS, TARGET_SEGMENTS, true, color);
+            case SQUARE -> event.drawBillboardSquareOutline(center, getTargetRadius() * 2.0f, true, color);
+            case CIRCLE -> event.drawThickBillboardCircleOutline(center, getTargetRadius(), TARGET_THICKNESS, TARGET_SEGMENTS, true, color);
         }
     }
 
@@ -397,7 +375,7 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
         double y = switch (style) {
             case TOP -> center.y() - TEXT_BELOW_GAP;
             case FULL_BLOCK, FILLED_OUTLINE, BLOCK_OUTLINE -> box.minY - TEXT_BELOW_GAP;
-            case SQUARE, CIRCLE -> center.y() - TARGET_RADIUS - TEXT_BELOW_GAP;
+            case SQUARE, CIRCLE -> center.y() - getTargetRadius() - TEXT_BELOW_GAP;
         };
         return new Vec3(center.x(), y, center.z());
     }
@@ -479,22 +457,6 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
         return StringUtils.stripFormatting(value.replace("\u00C2\u00A7", "\u00A7"));
     }
 
-    private @NotNull String parseCratePriorityDestination(@NotNull String text) {
-        String clean = StringUtils.stripFormatting(text).trim();
-        if (clean.toUpperCase(Locale.ROOT).startsWith("GO ")) {
-            return clean.substring(3).trim();
-        }
-        return clean;
-    }
-
-    private @NotNull String normalizeDynamicTarget(@NotNull String value) {
-        String normalized = StringUtils.stripFormatting(value).trim();
-        if (normalized.toUpperCase(Locale.ROOT).startsWith("GO ")) {
-            normalized = normalized.substring(3).trim();
-        }
-        return normalize(normalized);
-    }
-
     private @NotNull Vec3 getVisualCenter(@NotNull AABB box) {
         if (PhaseOneConfig.EtherwarpWaypointsConfig.etherwarpWaypointRenderStyle == PhaseOneConfig.EtherwarpWaypointRenderStyle.TOP) {
             return new Vec3((box.minX + box.maxX) / 2.0, box.maxY - 0.0225, (box.minZ + box.maxZ) / 2.0);
@@ -507,7 +469,32 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
         if (PhaseOneConfig.EtherwarpWaypointsConfig.etherwarpWaypointRenderStyle == PhaseOneConfig.EtherwarpWaypointRenderStyle.TOP) {
             yOffset -= 0.3;
         }
-        return getFullBlockBox(position.add(0.0, yOffset, 0.0));
+        AABB box = getFullBlockBox(position.add(0.0, yOffset, 0.0));
+        double scale = getSizeMultiplier();
+        if (scale == 1.0) {
+            return box;
+        }
+
+        double cx = (box.minX + box.maxX) / 2.0;
+        double cz = (box.minZ + box.maxZ) / 2.0;
+        double halfX = (box.maxX - box.minX) * 0.5 * scale;
+        double halfZ = (box.maxZ - box.minZ) * 0.5 * scale;
+        double height = (box.maxY - box.minY) * scale;
+        if (PhaseOneConfig.EtherwarpWaypointsConfig.etherwarpWaypointRenderStyle == PhaseOneConfig.EtherwarpWaypointRenderStyle.TOP) {
+            // TOP draws on the block's top face: keep that face anchored.
+            return new AABB(cx - halfX, box.maxY - height, cz - halfZ, cx + halfX, box.maxY, cz + halfZ);
+        }
+        double cy = (box.minY + box.maxY) / 2.0;
+        return new AABB(cx - halfX, cy - height / 2.0, cz - halfZ, cx + halfX, cy + height / 2.0, cz + halfZ);
+    }
+
+    private static double getSizeMultiplier() {
+        int steps = Math.clamp(PhaseOneConfig.EtherwarpWaypointsConfig.etherwarpWaypointSize, -10, 10);
+        return 1.0 + steps * 0.05;
+    }
+
+    private static float getTargetRadius() {
+        return (float) (TARGET_RADIUS * getSizeMultiplier());
     }
 
     private @NotNull AABB getFullBlockBox(@NotNull Vec3 position) {
@@ -517,81 +504,26 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
         );
     }
 
-    private void updatePredictedLanding(@NotNull Vec3 snapped, @NotNull Vec3 rawLanding, @NotNull String source) {
-        if (!hasConfirmedLanding || predictedPlayerLanding == null) {
-            predictedPlayerLanding = snapped;
-            predictedRawPlayerLanding = rawLanding;
-            hasConfirmedLanding = true;
-            clearPendingPrediction();
-            log.info("Etherwarp Waypoints: {} pearl first confirmed landing source={} raw={}, snappedPlayer={}", activeAreaName, source, rawLanding, snapped);
-            return;
-        }
-
-        if (sameBlock(predictedPlayerLanding, snapped)) {
-            predictedRawPlayerLanding = rawLanding;
-            clearPendingPrediction();
-            return;
-        }
-
-        if (pendingPlayerLanding != null && sameBlock(pendingPlayerLanding, snapped)) {
-            pendingLandingUpdates++;
-            pendingRawPlayerLanding = rawLanding;
-        } else {
-            pendingPlayerLanding = snapped;
-            pendingRawPlayerLanding = rawLanding;
-            pendingLandingUpdates = 1;
-        }
-
-        if (pendingLandingUpdates >= LANDING_CONFIRM_UPDATES) {
-            Vec3 previous = predictedPlayerLanding;
-            predictedPlayerLanding = snapped;
-            predictedRawPlayerLanding = pendingRawPlayerLanding != null ? pendingRawPlayerLanding : rawLanding;
-            clearPendingPrediction();
-            log.info("Etherwarp Waypoints: {} pearl refined landing source={} {} -> {} from raw={}", activeAreaName, source, previous, snapped, rawLanding);
-        }
-    }
-
     private void resetPearlPredictionState() {
         predictedPlayerLanding = null;
-        predictedRawPlayerLanding = null;
-        clearPendingPrediction();
         outsidePredictionUpdates = 0;
         hasConfirmedLanding = false;
+        predictionFromSpawnPacket = false;
     }
 
-    private void clearPendingPrediction() {
-        pendingPlayerLanding = null;
-        pendingRawPlayerLanding = null;
-        pendingLandingUpdates = 0;
-    }
-
-    private boolean sameBlock(@NotNull Vec3 first, @NotNull Vec3 second) {
-        return Math.floor(first.x()) == Math.floor(second.x())
-                && Math.floor(first.z()) == Math.floor(second.z());
-    }
 
     private @Nullable LandingPrediction predictLanding(@NotNull Vec3 start, @NotNull Vec3 velocity) {
         if (mc.level == null) return null;
 
-        PearlImpactProjector.PearlTrajectoryHit hit = PearlImpactProjector.projectPearlImpact(
-                mc.level,
-                mc.player,
-                start,
-                velocity,
-                SIMULATION_TICKS
-        );
-        if (hit == null) {
+        PearlServerLanding.Collider collider = PearlServerLanding.worldCollider(mc.level);
+        PearlServerLanding.Landing landing = PearlServerLanding.predict(collider, start, velocity, SIMULATION_TICKS);
+        if (landing == null) {
             return null;
         }
-
-        Vec3 rawHit = hit.location();
-        BlockPos blockPos = hit.blockPos();
-        Vec3 blockCenter = new Vec3(
-                blockPos.getX() + 0.5,
-                rawHit.y(),
-                blockPos.getZ() + 0.5
-        );
-        return new LandingPrediction(rawHit, blockCenter, blockPos);
+        // Hypixel snaps the player to the centre of the block holding the pre-impact pearl position.
+        Vec3 teleport = PearlServerLanding.hypixelTeleport(landing.teleport());
+        Vec3 standing = PearlServerLanding.standingPosition(collider, teleport);
+        return new LandingPrediction(landing.impact(), standing);
     }
 
     private @NotNull String findPreviewArea(@NotNull Vec3 pos) {
@@ -660,6 +592,6 @@ public class EtherwarpWaypointsFeature extends AbstractEtherwarpWaypointFeature 
         }
     }
 
-    private record LandingPrediction(@NotNull Vec3 rawHit, @NotNull Vec3 snappedPlayerLanding, @NotNull BlockPos blockPos) {
+    private record LandingPrediction(@NotNull Vec3 rawHit, @NotNull Vec3 playerLanding) {
     }
 }

@@ -3,6 +3,7 @@ package net.iqaddons.mod.config;
 import com.teamresourceful.resourcefulconfig.api.annotations.*;
 import net.iqaddons.mod.config.categories.*;
 import net.iqaddons.mod.hud.HudManager;
+import net.iqaddons.mod.integration.rpc.RpcLine;
 import net.iqaddons.mod.screen.IQConfigScreen;
 import net.iqaddons.mod.utils.render.WorldRenderUtils;
 import net.minecraft.client.Minecraft;
@@ -26,6 +27,7 @@ import net.minecraft.client.gui.screens.Screen;
         }
 )
 
+// Field order and separators are display only: saved values are keyed by entry id.
 public class Configuration {
 
     private static final Minecraft mc = Minecraft.getInstance();
@@ -42,37 +44,7 @@ public class Configuration {
         });
     };
 
-    @ConfigEntry(
-            id = "partyJoinSound",
-            translation = "Party Join Sound"
-    )
-    @Comment("Play a sound when someone joins your party")
-    public static boolean partyJoinSound = true;
-
-    @ConfigEntry(id = "limboAlert", translation = "Limbo Alert")
-    @Comment("Send a alert when you being kicked into the limbo")
-    public static boolean limboAlert = true;
-
-    @ConfigEntry(
-            id = "fixFishingHook",
-            translation = "Fix Fishing Hook"
-    )
-    @Comment("Fix the fishing hook getting stuck when throwing the rod")
-    public static boolean fixFishingHook = true;
-
-    @ConfigEntry(
-            id = "muteFishingCastSound",
-            translation = "Mute Fishing Cast Sound"
-    )
-    @Comment("Disable the sound played when casting a fishing rod")
-    public static boolean muteFishingCastSound = true;
-
-    @ConfigEntry(
-            id = "muteTerminatorCooldownSound",
-            translation = "Mute Rend Terminator Cooldown"
-    )
-    @Comment("Disable the annoying Rend Terminator cooldown sound/chat message")
-    public static boolean muteTerminatorCooldownSound = true;
+    @ConfigOption.Separator("Party")
 
     @ConfigEntry(
             id = "partyCommands",
@@ -140,84 +112,18 @@ public class Configuration {
         public static boolean partyCommandPersonalBest = true;
     }
 
-    @ConfigOption.Separator("Loadouts")
-
     @ConfigEntry(
-            id = "loadoutsKeybinds",
-            translation = "Loadouts Keybinds"
+            id = "partyJoinSound",
+            translation = "Party Join Sound"
     )
-    @Comment("Enable loadouts slot selection using keybinds.\n" +
-            "Configure slot keybinds in Options → Controls → Keybinds")
-    public static boolean loadoutsKeybinds = true;
-
-    @ConfigEntry(
-            id = "preventClosingLoadoutMenu",
-            translation = "Prevent Closing Loadout Menu"
-    )
-    @Comment("Block left and right clicks on the Close button in the Loadouts menu")
-    public static boolean preventClosingLoadoutMenu = true;
-
-    @ConfigEntry(
-            id = "loadoutsSound",
-            translation = "Loadouts Selection Sound"
-    )
-    @Comment("Play a sound after selecting a loadouts slot via keybind")
-    public static boolean loadoutsSound = true;
-
-    @ConfigOption.Separator("Wardrobe")
-
-    @ConfigEntry(
-            id = "wardrobeKeybinds",
-            translation = "Wardrobe Keybinds"
-    )
-    @Comment("Enable wardrobe slot selection using keybinds.\n" +
-            "Configure slot keybinds in Options → Controls → Keybinds.")
-    public static boolean wardrobeKeybinds = true;
-
-    @ConfigEntry(
-            id = "wardrobeSound",
-            translation = "Wardrobe Selection Sound"
-    )
-    @Comment("Play a sound after selecting a wardrobe slot via keybind")
-    public static boolean wardrobeSound = true;
-
-    @ConfigOption.Separator("Arrow Tracker")
-
-    @ConfigEntry(
-            id = "arrowTracker",
-            translation = "Arrow Tracker"
-    )
-    @Comment("Track your arrow type and quantity on the HUD")
-    public static boolean arrowTracker = true;
-
-    @ConfigEntry(
-            id = "arrowTrackerNotifications",
-            translation = "Arrow Running Out Notifications"
-    )
-    @Comment("Show notifications when you're running out of or out of arrows")
-    public static boolean arrowTrackerNotifications = true;
-
-    @ConfigEntry(
-            id = "arrowTrackerVisibility",
-            translation = "Arrow Tracker Visibility"
-    )
-    @ConfigOption.Select
-    @Comment("Always: Shows the last tracked arrow data always.\n" +
-            "Shooting: Only appears when you are holding a bow.")
-    public static ArrowTrackerVisibility arrowTrackerVisibility = ArrowTrackerVisibility.ALWAYS;
-
-    public enum ArrowTrackerVisibility {
-        ALWAYS,
-        ONLY_SHOOTING
-    }
-
-    @ConfigOption.Separator("Shared Waypoints")
+    @Comment("Play a sound when someone joins your party")
+    public static boolean partyJoinSound = true;
 
     @ConfigEntry(
             id = "waypointConfig",
             translation = "Shared Waypoints"
     )
-    @Comment("Configure shared waypoint creation and rendering")
+    @Comment("Create and render waypoints from Patcher-formatted coordinates sent in chat")
     public static final Waypoints waypointConfig = new Waypoints();
 
     @ConfigObject
@@ -257,8 +163,129 @@ public class Configuration {
         public static WorldRenderUtils.RenderStyle style = WorldRenderUtils.RenderStyle.OUTLINE;
     }
 
+    @ConfigOption.Separator("Menus")
 
-    @ConfigOption.Separator("Discord Integration")
+    @ConfigEntry(
+            id = "loadoutsKeybinds",
+            translation = "Loadouts Keybinds"
+    )
+    @Comment("Enable loadouts slot selection using keybinds\n" +
+            "Configure slot keybinds in Options → Controls → Keybinds")
+    public static boolean loadoutsKeybinds = true;
+
+    @ConfigEntry(
+            id = "preventClosingLoadoutMenu",
+            translation = "Prevent Closing Loadout Menu"
+    )
+    @Comment("Block left and right clicks on the Close button in the Loadouts menu")
+    @SubOptionOf("loadoutsKeybinds")
+    public static boolean preventClosingLoadoutMenu = true;
+
+    @ConfigEntry(
+            id = "loadoutsSound",
+            translation = "Loadouts Selection Sound"
+    )
+    @Comment("Play a sound after selecting a loadouts slot via keybind")
+    @SubOptionOf("loadoutsKeybinds")
+    public static boolean loadoutsSound = true;
+
+    @ConfigEntry(
+            id = "wardrobeKeybinds",
+            translation = "Wardrobe Keybinds"
+    )
+    @Comment("Enable wardrobe slot selection using keybinds\n" +
+            "Configure slot keybinds in Options → Controls → Keybinds")
+    public static boolean wardrobeKeybinds = true;
+
+    @ConfigEntry(
+            id = "wardrobeSound",
+            translation = "Wardrobe Selection Sound"
+    )
+    @Comment("Play a sound after selecting a wardrobe slot via keybind")
+    @SubOptionOf("wardrobeKeybinds")
+    public static boolean wardrobeSound = true;
+
+    @ConfigOption.Separator("Quality of Life")
+
+    @ConfigEntry(
+            id = "arrowTracker",
+            translation = "Arrow Tracker"
+    )
+    @Comment("Track your arrow type and quantity on the HUD")
+    public static boolean arrowTracker = true;
+
+    @ConfigEntry(
+            id = "arrowTrackerNotifications",
+            translation = "Arrow Running Out Notifications"
+    )
+    @Comment("Show notifications when you're running out of or out of arrows")
+    @SubOptionOf("arrowTracker")
+    public static boolean arrowTrackerNotifications = true;
+
+    @ConfigEntry(
+            id = "arrowTrackerVisibility",
+            translation = "Arrow Tracker Visibility"
+    )
+    @ConfigOption.Select
+    @Comment("Always: Shows the last tracked arrow data always\n" +
+            "Shooting: Only appears when you are holding a bow")
+    @SubOptionOf("arrowTracker")
+    public static ArrowTrackerVisibility arrowTrackerVisibility = ArrowTrackerVisibility.ALWAYS;
+
+    public enum ArrowTrackerVisibility {
+        ALWAYS,
+        ONLY_SHOOTING
+    }
+
+    @ConfigEntry(id = "limboAlert", translation = "Limbo Alert")
+    @Comment("Send a alert when you being kicked into the limbo")
+    public static boolean limboAlert = true;
+
+    @ConfigEntry(
+            id = "fixFishingHook",
+            translation = "Fix Fishing Hook"
+    )
+    @Comment("Fix the fishing hook getting stuck when throwing the rod")
+    public static boolean fixFishingHook = true;
+
+    @ConfigEntry(
+            id = "muteFishingCastSound",
+            translation = "Mute Fishing Cast Sound"
+    )
+    @Comment("Disable the sound played when casting a fishing rod")
+    public static boolean muteFishingCastSound = true;
+
+    @ConfigEntry(
+            id = "muteTerminatorCooldownSound",
+            translation = "Mute Rend Terminator Cooldown"
+    )
+    @Comment("Disable the annoying Rend Terminator cooldown sound/chat message")
+    public static boolean muteTerminatorCooldownSound = true;
+
+    @ConfigOption.Separator("Community")
+
+    @ConfigEntry(
+            id = "iqChat",
+            translation = "IQ Chat"
+    )
+    @Comment("Global chat with every IQ user, mirrored to the IQ Discord. Use /iqc <message> or /iqc toggle")
+    public static boolean iqChat = true;
+
+    @ConfigEntry(
+            id = "iqChatShowDiscord",
+            translation = "Show Discord Messages"
+    )
+    @Comment("Show messages written in the IQ Discord channel in IQ Chat")
+    @SubOptionOf("iqChat")
+    public static boolean iqChatShowDiscord = true;
+
+    @ConfigEntry(
+            id = "iqChatMentionSound",
+            translation = "Mention Sound"
+    )
+    @Comment("Play a sound when someone writes your name in IQ Chat")
+    @SubOptionOf("iqChat")
+    public static boolean iqChatMentionSound = true;
 
     @ConfigEntry(
             id = "discordRichPresence",
@@ -266,4 +293,44 @@ public class Configuration {
     )
     @Comment("Show your Kuudra run status on Discord Rich Presence")
     public static boolean discordRichPresence = true;
+
+    @ConfigEntry(id = "rpcRunLine1", translation = "Line 1 (In Run)")
+    @ConfigOption.Select
+    @Comment("Top line while you are in a Kuudra run")
+    @SubOptionOf("discordRichPresence")
+    public static RpcLine rpcRunLine1 = RpcLine.Tier;
+
+    @ConfigEntry(id = "rpcRunLine2", translation = "Line 2 (In Run)")
+    @ConfigOption.Select
+    @Comment("Bottom line while you are in a Kuudra run")
+    @SubOptionOf("discordRichPresence")
+    public static RpcLine rpcRunLine2 = RpcLine.Phase;
+
+    @ConfigEntry(id = "rpcLobbyLine1", translation = "Line 1 (Lobby)")
+    @ConfigOption.Select
+    @Comment("Top line between runs")
+    @SubOptionOf("discordRichPresence")
+    public static RpcLine rpcLobbyLine1 = RpcLine.SessionRuns;
+
+    @ConfigEntry(id = "rpcLobbyLine2", translation = "Line 2 (Lobby)")
+    @ConfigOption.Select
+    @Comment("Bottom line between runs")
+    @SubOptionOf("discordRichPresence")
+    public static RpcLine rpcLobbyLine2 = RpcLine.Party;
+
+    @ConfigEntry(id = "rpcImageText", translation = "Image Hover Text")
+    @ConfigOption.Select
+    @Comment("Text shown when hovering the IQ logo. Off keeps IQ Addons")
+    @SubOptionOf("discordRichPresence")
+    public static RpcLine rpcImageText = RpcLine.Off;
+
+    @ConfigEntry(id = "rpcShowTimer", translation = "Show Timer")
+    @Comment("Show the run and session timer")
+    @SubOptionOf("discordRichPresence")
+    public static boolean rpcShowTimer = true;
+
+    @ConfigEntry(id = "rpcProfileButton", translation = "Profile Button")
+    @Comment("Add a My profile button that opens your kuudra.net profile")
+    @SubOptionOf("discordRichPresence")
+    public static boolean rpcProfileButton = false;
 }

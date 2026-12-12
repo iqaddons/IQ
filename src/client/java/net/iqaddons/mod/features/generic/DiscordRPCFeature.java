@@ -14,10 +14,18 @@ import net.iqaddons.mod.events.impl.skyblock.KuudraPhaseChangeEvent;
 import net.iqaddons.mod.events.impl.skyblock.KuudraRunEndEvent;
 import net.iqaddons.mod.features.Feature;
 import net.iqaddons.mod.integration.DiscordRPCIntegration;
+import net.iqaddons.mod.integration.rpc.RpcLine;
+import net.iqaddons.mod.integration.rpc.RpcProfileCache;
+import net.iqaddons.mod.integration.rpc.RpcState;
+import net.iqaddons.mod.integration.rpc.RpcText;
 import net.iqaddons.mod.manager.KuudraStateManager;
 import net.iqaddons.mod.model.kuudra.KuudraPhase;
+import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 @Slf4j
@@ -25,10 +33,14 @@ public class DiscordRPCFeature extends Feature {
 
     private static final String KUUDRA_NET_URL = "https://kuudra.net";
     private static final String KUUDRA_NET_LABEL = "kuudra.net";
+    private static final String PROFILE_LABEL = "My profile";
 
     private static final long INACTIVITY_TIMEOUT_MS = 5 * 60 * 1000L;
 
     private static final int INACTIVITY_CHECK_TICKS = 100;
+
+    /** Run end to profile request: the run is sent after a 2 s grace, then the server needs a moment. */
+    private static final long RUN_END_REFRESH_DELAY_MS = 10_000L;
 
     private final KuudraStateManager stateManager = KuudraStateManager.get();
 
@@ -41,6 +53,7 @@ public class DiscordRPCFeature extends Feature {
 
     private volatile boolean presenceActive = false;
     private volatile boolean insideKuudra = false;
+    private volatile boolean onKuudraIsland = false;
 
     public DiscordRPCFeature() {
         super("discord_rpc", "Discord RPC", () -> Configuration.discordRichPresence);
@@ -53,9 +66,10 @@ public class DiscordRPCFeature extends Feature {
         subscribe(ClientTickEvent.class, this::onTick);
 
         HypixelModAPI.getInstance().createHandler(ClientboundPartyInfoPacket.class, this::onPartyInfoReceived);
-        HypixelModAPI.getInstance().createHandler(ClientboundLocationPacket.class, clientboundLocationPacket -> {
-            log.info("Received location packet: {}", clientboundLocationPacket.toString());
-        });
+        HypixelModAPI.getInstance().createHandler(ClientboundLocationPacket.class,
+                packet -> Minecraft.getInstance().execute(() -> onLocation(packet)));
+        // Location is an event packet: Hypixel only sends it to subscribers.
+        HypixelModAPI.getInstance().subscribeToEventPacket(ClientboundLocationPacket.class);
 
         if (stateManager.phase().isInRun()) {
             startSession();
@@ -70,6 +84,7 @@ public class DiscordRPCFeature extends Feature {
     protected void onDeactivate() {
         clearAndDisconnect();
         resetState();
+        RpcProfileCache.INSTANCE.clear();
         log.info("Kuudra Discord RPC feature deactivated");
     }
 
@@ -107,12 +122,32 @@ public class DiscordRPCFeature extends Feature {
         insideKuudra = false;
         requestPartyInfo();
         updatePresenceLobby();
+        // The run reaches the server ~2 s after the end (late pulls), so ask for the profile after that.
+        CompletableFuture.delayedExecutor(RUN_END_REFRESH_DELAY_MS, TimeUnit.MILLISECONDS)
+                .execute(() -> Minecraft.getInstance().execute(() -> {
+                    if (presenceActive) RpcProfileCache.INSTANCE.refresh(this::refreshPresence, true);
+                }));
+    }
+
+    /** Crimson Isle or Kuudra: show the lobby presence before the first run and keep it while there. */
+    private void onLocation(@NotNull ClientboundLocationPacket packet) {
+        if (!isActive()) return;
+        boolean here = RpcText.isKuudraLocation(packet.getMode().orElse(null), packet.getMap().orElse(null));
+        boolean wasHere = onKuudraIsland;
+        onKuudraIsland = here;
+        if (here && !presenceActive) {
+            startSession();
+            if (!insideKuudra) updatePresenceLobby();
+        } else if (!here && wasHere && presenceActive) {
+            // Left for elsewhere: the usual inactivity timeout starts now.
+            lastRunCompletedAt = System.currentTimeMillis();
+        }
     }
 
     private void onTick(@NotNull ClientTickEvent event) {
         if (!event.isInGame() || !event.isNthTick(INACTIVITY_CHECK_TICKS)) return;
 
-        if (!insideKuudra && presenceActive && lastRunCompletedAt > 0) {
+        if (!insideKuudra && !onKuudraIsland && presenceActive && lastRunCompletedAt > 0) {
             long elapsed = System.currentTimeMillis() - lastRunCompletedAt;
             if (elapsed >= INACTIVITY_TIMEOUT_MS) {
                 log.info("No Kuudra runs in 5 minutes — hiding Discord RPC");
@@ -140,6 +175,7 @@ public class DiscordRPCFeature extends Feature {
         DiscordRPCIntegration.INSTANCE.connect(IQConstants.DISCORD_RPC_ID);
 
         requestPartyInfo();
+        RpcProfileCache.INSTANCE.refresh(this::refreshPresence);
         log.info("Discord RPC session started");
     }
 
@@ -150,48 +186,59 @@ public class DiscordRPCFeature extends Feature {
     }
 
     private void updatePresenceInKuudra() {
-        KuudraPhase phase = stateManager.phase();
-        if (phase == KuudraPhase.NONE) return;
-
-        var tier = stateManager.context().tier();
-        String details = stateManager.context().tier().getDisplayName() + " Kuudra";
-        String state = "Phase: " + phase.getDisplayName();
-
-        DiscordRichPresence presence = DiscordRichPresence.builder()
-                .details(details)
-                .state(state)
-                .startTimestamp(runStartEpochSecond)
-                .smallImageKey(tier.getAssetCode())
-                .smallImageText(tier.getDisplayName())
-                .largeImageKey("logo")
-                .largeImageText("IQ Addons")
-                .activityType(ActivityType.COMPETING)
-                .button(DiscordRichPresence.RPCButton.of(KUUDRA_NET_LABEL, KUUDRA_NET_URL))
-                .build();
-
-        DiscordRPCIntegration.INSTANCE.updatePresence(presence);
+        if (stateManager.phase() == KuudraPhase.NONE) return;
+        refreshPresence();
     }
 
     private void updatePresenceLobby() {
-        int runs = sessionRuns.get();
-        int party = partySize.get();
+        refreshPresence();
+    }
 
-        String details = "Session: " + runs + " run" + (runs != 1 ? "s" : "");
-        String state = "Party (" + party + "/4)";
+    /** Builds the presence from the configured lines; read config each time so changes apply on the next update. */
+    private void refreshPresence() {
+        if (!presenceActive) return;
+        KuudraPhase phase = stateManager.phase();
+        boolean inRun = insideKuudra && phase != KuudraPhase.NONE;
+        var tier = stateManager.context().tier();
 
-        DiscordRichPresence presence = DiscordRichPresence.builder()
+        RpcState state = new RpcState(
+                inRun ? tier.getDisplayName() : null,
+                inRun ? phase.getDisplayName() : null,
+                sessionRuns.get(), partySize.get(), RpcProfileCache.INSTANCE.current());
+
+        RpcLine first = inRun ? Configuration.rpcRunLine1 : Configuration.rpcLobbyLine1;
+        RpcLine second = inRun ? Configuration.rpcRunLine2 : Configuration.rpcLobbyLine2;
+        String details = RpcText.clamp(RpcText.line(first, state));
+        String line2 = RpcText.clamp(RpcText.line(second, state));
+        if (details == null && line2 == null) {
+            // Nothing configured has data: fall back to the default pair for this state.
+            details = RpcText.clamp(RpcText.line(inRun ? RpcLine.Tier : RpcLine.SessionRuns, state));
+            line2 = RpcText.clamp(RpcText.line(inRun ? RpcLine.Phase : RpcLine.Party, state));
+        }
+        String imageText = RpcText.clamp(RpcText.line(Configuration.rpcImageText, state));
+
+        var builder = DiscordRichPresence.builder()
                 .details(details)
-                .state(state)
-                .startTimestamp(sessionStartEpochSecond)
+                .state(line2)
                 .largeImageKey("logo")
-                .largeImageText("IQ Addons")
-                .smallImageKey("skyblock")
-                .smallImageText("SkyBlock")
-                .activityType(ActivityType.PLAYING)
-                .button(DiscordRichPresence.RPCButton.of(KUUDRA_NET_LABEL, KUUDRA_NET_URL))
-                .build();
+                .largeImageText(imageText != null ? imageText : "IQ Addons")
+                .activityType(inRun ? ActivityType.COMPETING : ActivityType.PLAYING)
+                .button(DiscordRichPresence.RPCButton.of(KUUDRA_NET_LABEL, KUUDRA_NET_URL));
 
-        DiscordRPCIntegration.INSTANCE.updatePresence(presence);
+        if (inRun) {
+            builder.smallImageKey(tier.getAssetCode()).smallImageText(tier.getDisplayName());
+        } else {
+            builder.smallImageKey("skyblock").smallImageText("SkyBlock");
+        }
+        if (Configuration.rpcShowTimer) {
+            builder.startTimestamp(inRun ? runStartEpochSecond : sessionStartEpochSecond);
+        }
+        UUID self = Minecraft.getInstance().getUser().getProfileId();
+        if (Configuration.rpcProfileButton && self != null) {
+            builder.button(DiscordRichPresence.RPCButton.of(PROFILE_LABEL, KUUDRA_NET_URL + "/player.html?uuid=" + self));
+        }
+
+        DiscordRPCIntegration.INSTANCE.updatePresence(builder.build());
     }
 
     private void resetState() {
@@ -203,6 +250,7 @@ public class DiscordRPCFeature extends Feature {
 
         presenceActive = false;
         insideKuudra = false;
+        onKuudraIsland = false;
     }
 
     private void requestPartyInfo() {

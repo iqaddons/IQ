@@ -7,10 +7,14 @@ import net.iqaddons.mod.nanovg.assets.TextureManager
 import net.iqaddons.mod.nanovg.event.UiEventBus
 import net.iqaddons.mod.nanovg.rendering.nanovg.NanoVGBackend
 import net.iqaddons.mod.nanovg.rendering.nanovg.NanoVGContext
+import net.iqaddons.mod.nanovg.rendering.minecraft.MinecraftGuiRenderBackend
 import net.iqaddons.mod.nanovg.rendering.renderer.Renderer2D
 import net.iqaddons.mod.nanovg.ui.theme.ThemeManager
 import net.minecraft.client.Minecraft
+import net.minecraft.client.gui.screens.AlertScreen
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.gui.GuiGraphicsExtractor
+import net.minecraft.network.chat.Component
 import org.lwjgl.opengl.GL33.*
 import org.slf4j.LoggerFactory
 
@@ -35,29 +39,96 @@ object IqNanoVg {
         val backend = NanoVGBackend(
             context,
             fontHandle = fontManager::handleFor,
+            textureHandle = textureManager::textureFor,
+            textureSize = textureManager::textureSize,
             blurEnabled = IqNanoVgConfiguration.traceBlurEnabled(),
         )
-        val renderer = Renderer2D(backend, iconManager, textureManager)
+        val renderer = Renderer2D(backend, iconManager)
     }
 
     @Volatile
     private var runtime: Runtime? = null
 
     private val frameDelay = NanoVgFrameDelay()
+    private val nativeIcons = IconManager()
 
     @Volatile
     private var traceFramesRemaining = 0
 
     private var traceFrameNumber = 0L
 
+    /**
+     * Set when the NanoVG native library cannot be loaded (for example Windows Smart App Control
+     * blocking `lwjgl_nanovg.dll`). Once set, IQ stops touching NanoVG for the rest of the session
+     * and [isSupported] reports false, so the HUD falls back to the vanilla renderer instead of
+     * crashing the game.
+     */
+    @Volatile
+    private var nativeFailure: Throwable? = null
+
     private fun runtime(): Runtime = runtime ?: synchronized(this) {
         runtime ?: Runtime().also { runtime = it }
     }
 
     val theme get() = runtime().themeManager.active
-    val textures get() = runtime().textureManager
+
+    @JvmStatic
+    fun isNativeUnavailable(): Boolean = nativeFailure != null
+
+    /** Alert shown instead of an IQ NanoVG screen when NanoVG cannot run on this client. */
+    @JvmStatic
+    fun unsupportedScreen(onClose: Runnable): Screen = if (isNativeUnavailable()) {
+        AlertScreen(
+            onClose,
+            Component.literal("IQ interface unavailable"),
+            Component.literal(
+                "Windows blocked lwjgl_nanovg.dll (Smart App Control / App Control policy). " +
+                    "IQ widgets use the classic HUD for now. Allow the file or turn off Smart App Control, then restart the game.",
+            ),
+        )
+    } else {
+        AlertScreen(
+            onClose,
+            Component.literal("IQ requires OpenGL"),
+            Component.literal("Select OpenGL in Minecraft's video settings and restart the game to use the IQ interface."),
+        )
+    }
+
+    private inline fun guardNative(action: () -> Unit) {
+        if (nativeFailure != null) return
+        try {
+            action()
+        } catch (error: LinkageError) {
+            markNativeUnavailable(error)
+        }
+    }
+
+    private fun markNativeUnavailable(error: LinkageError) {
+        if (nativeFailure != null) return
+        nativeFailure = error
+        // NanoVG classes failed to initialize: calling dispose() would only throw again.
+        runtime = null
+        logger.error(
+            "NanoVG native library could not be loaded; IQ NanoVG rendering is disabled for this session " +
+                "and the HUD falls back to the classic renderer. If Windows Smart App Control or an App Control " +
+                "policy blocked lwjgl_nanovg.dll, allow the file or turn the policy off and restart.",
+            error,
+        )
+        val client = Minecraft.getInstance()
+        // Queued, never run inline: this can fire inside Screen.init() of an IQ screen.
+        client.schedule(Runnable {
+            if (client.gui.screen() is IqNanoVgRenderable) {
+                client.gui.setScreen(unsupportedScreen { client.gui.setScreen(null) })
+            }
+        })
+    }
 
     fun prepare() {
+        guardNative { prepareUnguarded() }
+    }
+
+    private fun prepareUnguarded() {
+        if (!isOpenGl()) return
         IqNanoVgConfiguration.mode().runPreparation {
             val active = runtime()
             if (!active.context.isReady) {
@@ -110,7 +181,13 @@ object IqNanoVg {
     }
 
     @JvmStatic
-    fun isSupported(): Boolean = RenderSystem.tryGetDevice()?.deviceInfo?.backendName() == "OpenGL"
+    fun isOpenGl(): Boolean = nativeFailure == null && RenderSystem.tryGetDevice()?.deviceInfo?.backendName() == "OpenGL"
+
+    @JvmStatic
+    fun isVulkan(): Boolean = RenderSystem.tryGetDevice()?.deviceInfo?.backendName()?.contains("Vulkan", ignoreCase = true) == true
+
+    @JvmStatic
+    fun isSupported(): Boolean = isOpenGl() || isVulkan()
 
     @JvmStatic
     fun onScreenChanged(previous: Screen?, current: Screen?) {
@@ -126,18 +203,45 @@ object IqNanoVg {
 
     @JvmStatic
     fun renderCurrentScreen(client: Minecraft) {
-        if (!isSupported()) return
+        if (!isOpenGl()) return
         IqNanoVgConfiguration.mode().runScreen {
             val screen = client.gui.screen() as? IqNanoVgRenderable ?: return@runScreen
-            renderFrame(client, "screen") { renderer, mouseX, mouseY ->
-                screen.renderNanoVg(renderer, mouseX, mouseY)
+            guardNative {
+                renderFrame(client, "screen") { renderer, mouseX, mouseY ->
+                    screen.renderNanoVg(renderer, mouseX, mouseY)
+                }
             }
         }
     }
 
     fun renderOverlay(client: Minecraft, draw: (Renderer2D, Float, Float) -> Unit) {
-        if (!isSupported()) return
-        IqNanoVgConfiguration.mode().runHud { renderFrame(client, "HUD", draw) }
+        if (!isOpenGl()) return
+        IqNanoVgConfiguration.mode().runHud { guardNative { renderFrame(client, "HUD", draw) } }
+    }
+
+    @JvmStatic
+    fun renderNativeScreen(graphics: GuiGraphicsExtractor, screen: Screen, mouseX: Int, mouseY: Int) {
+        if (!isVulkan() || screen !is IqNanoVgRenderable) return
+        IqNanoVgConfiguration.mode().runScreen {
+            renderNative(graphics) { renderer -> screen.renderNanoVg(renderer, mouseX.toFloat(), mouseY.toFloat()) }
+        }
+    }
+
+    @JvmStatic
+    fun renderNativeOverlay(graphics: GuiGraphicsExtractor, draw: (Renderer2D) -> Unit) {
+        if (!isVulkan()) return
+        IqNanoVgConfiguration.mode().runHud { renderNative(graphics, draw) }
+    }
+
+    private inline fun renderNative(graphics: GuiGraphicsExtractor, draw: (Renderer2D) -> Unit) {
+        val backend = MinecraftGuiRenderBackend(graphics)
+        val renderer = Renderer2D(backend, nativeIcons)
+        backend.beginFrame(graphics.guiWidth().toFloat(), graphics.guiHeight().toFloat(), 1f)
+        try {
+            draw(renderer)
+        } finally {
+            backend.endFrame()
+        }
     }
 
     @JvmStatic
@@ -145,7 +249,7 @@ object IqNanoVg {
 
     @JvmStatic
     fun tracePresent(phase: String) {
-        if (!isDetailedTraceActive()) return
+        if (!isOpenGl() || !isDetailedTraceActive()) return
         traceCheckpoint(phase, finish = phase.startsWith("after"))
         if (phase == "after GpuSurface.present()") {
             traceFrameNumber++
@@ -191,7 +295,7 @@ object IqNanoVg {
             glColorMask(true, true, true, true)
             traceCheckpoint("after framebuffer bind", finish = true)
 
-            prepare()
+            prepareUnguarded()
             val active = runtime()
             traceCheckpoint("before nvgBeginFrame")
             active.backend.beginFrame(width, height, scale)
@@ -217,7 +321,7 @@ object IqNanoVg {
         IqNanoVgConfiguration.mode().tracesGl() && traceFramesRemaining > 0
 
     private fun traceCheckpoint(phase: String, finish: Boolean = false, force: Boolean = false) {
-        if (!IqNanoVgConfiguration.mode().tracesGl() || (!force && !isDetailedTraceActive())) return
+        if (!isOpenGl() || !IqNanoVgConfiguration.mode().tracesGl() || (!force && !isDetailedTraceActive())) return
         if (finish) glFinish()
         val error = glGetError()
         logger.info(

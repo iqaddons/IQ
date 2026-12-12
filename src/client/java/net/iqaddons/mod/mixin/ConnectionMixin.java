@@ -14,6 +14,7 @@ import net.iqaddons.mod.utils.ServerUtils;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.BundlePacket;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
 import net.minecraft.network.protocol.game.ClientboundDisguisedChatPacket;
@@ -24,6 +25,7 @@ import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
 import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateMobEffectPacket;
+import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
@@ -41,6 +43,25 @@ public class ConnectionMixin {
 
     @Inject(method = "channelRead0(Lio/netty/channel/ChannelHandlerContext;Lnet/minecraft/network/protocol/Packet;)V", at = @At("HEAD"), cancellable = true)
     private void iq$onPacketReceive(ChannelHandlerContext context, Packet<?> packet, CallbackInfo ci) {
+        // Packets grouped in a bundle (e.g. entity spawns, like the supply giants) never reach
+        // channelRead0 individually: the client unpacks them later on the main thread. Without
+        // this, a chat line that lands inside a bundle (such as a party "No <Pre>!" call) is lost.
+        if (packet instanceof BundlePacket<?> bundle) {
+            for (Packet<?> subPacket : bundle.subPackets()) {
+                iq$handlePacket(subPacket, null);
+            }
+            return;
+        }
+
+        iq$handlePacket(packet, ci);
+    }
+
+    /**
+     * @param ci the injection callback, or {@code null} for packets inside a bundle,
+     *           which cannot be cancelled one by one.
+     */
+    @Unique
+    private void iq$handlePacket(Packet<?> packet, @Nullable CallbackInfo ci) {
         if (packet instanceof ClientboundPingPacket pingPacket && pingPacket.getId() != 0) {
             client.execute(() -> EventBus.post(ClientTickEvent.create(client)));
         }
@@ -49,9 +70,7 @@ public class ConnectionMixin {
             if (overlay) {
                 EventBus.post(new ActionBarReceivedEvent(content));
             } else {
-                var event = EventBus.post(new ChatReceivedEvent(content));
-                if (event.isCancelled()) {
-                    ci.cancel();
+                if (iq$postChatEvent(content, ci)) {
                     return;
                 }
             }
@@ -98,9 +117,9 @@ public class ConnectionMixin {
     }
 
     @Unique
-    private boolean iq$postChatEvent(Component content, CallbackInfo ci) {
+    private boolean iq$postChatEvent(Component content, @Nullable CallbackInfo ci) {
         var event = EventBus.post(new ChatReceivedEvent(content));
-        if (!event.isCancelled()) {
+        if (!event.isCancelled() || ci == null) {
             return false;
         }
 

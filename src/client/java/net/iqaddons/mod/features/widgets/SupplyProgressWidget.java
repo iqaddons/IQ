@@ -35,6 +35,7 @@ public class SupplyProgressWidget extends HudWidget {
                 .showWhen(() -> !currentProgress.isEmpty());
 
         setEnabledSupplier(() -> PhaseOneConfig.supplyProgressDisplay);
+        setConfigTarget(PhaseOneConfig.class, "supplyProgressDisplay");
         setVisibilityCondition(() -> stateManager.phase() == KuudraPhase.SUPPLIES);
 
         setExampleLines(HudLine.of("§8[§a|||||||||||||§f|||||||§8] §b69%§r"));

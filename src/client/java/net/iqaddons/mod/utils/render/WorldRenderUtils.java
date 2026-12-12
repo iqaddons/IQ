@@ -32,6 +32,9 @@ import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNull;
 import org.joml.Vector3f;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 @UtilityClass
 public class WorldRenderUtils {
 
@@ -157,16 +160,17 @@ public class WorldRenderUtils {
         Vec3 camPos = camera.pos;
         matrices.translate(-camPos.x, -camPos.y, -camPos.z);
 
+        UnitCircle unit = unitCircle(segmentCount);
+        double[] cos = unit.cos();
+        double[] sin = unit.sin();
+
         submitWorldGeometry(matrices, consumer, circleFilledLayer(throughWalls), throughWalls, (entry, buffer) -> {
             for (int i = 0; i < segmentCount; i++) {
-                double angle1 = (Math.PI * 2.0) * i / segmentCount;
-                double angle2 = (Math.PI * 2.0) * (i + 1) / segmentCount;
+                float x1 = (float) (center.x + cos[i] * radius);
+                float z1 = (float) (center.z + sin[i] * radius);
 
-                float x1 = (float) (center.x + Math.cos(angle1) * radius);
-                float z1 = (float) (center.z + Math.sin(angle1) * radius);
-
-                float x2 = (float) (center.x + Math.cos(angle2) * radius);
-                float z2 = (float) (center.z + Math.sin(angle2) * radius);
+                float x2 = (float) (center.x + cos[i + 1] * radius);
+                float z2 = (float) (center.z + sin[i + 1] * radius);
 
                 buffer.addVertex(entry, (float) center.x, (float) center.y, (float) center.z)
                         .setColor(color.r, color.g, color.b, color.a);
@@ -196,12 +200,15 @@ public class WorldRenderUtils {
         Vec3 camPos = camera.pos;
         matrices.translate(-camPos.x, -camPos.y, -camPos.z);
 
+        UnitCircle unit = unitCircle(segmentCount);
+        double[] cos = unit.cos();
+        double[] sin = unit.sin();
+
         submitWorldGeometry(matrices, consumer, circleOutlineLayer(throughWalls), throughWalls, (entry, buffer) -> {
             for (int i = 0; i <= segmentCount; i++) {
-                double angle = (Math.PI * 2.0) * i / segmentCount;
-                float x = (float) (center.x + Math.cos(angle) * radius);
+                float x = (float) (center.x + cos[i] * radius);
                 float y = (float) center.y;
-                float z = (float) (center.z + Math.sin(angle) * radius);
+                float z = (float) (center.z + sin[i] * radius);
 
                 buffer.addVertex(entry, x, y, z)
                         .setColor(color.r, color.g, color.b, color.a);
@@ -233,20 +240,21 @@ public class WorldRenderUtils {
         Vec3 camPos = camera.pos;
         matrices.translate(-camPos.x, -camPos.y, -camPos.z);
 
-        submitWorldGeometry(matrices, consumer, circleFilledLayer(throughWalls), throughWalls, (entry, buffer) -> {
-            for (int i = 0; i < segmentCount; i++) {
-                double angle1 = (Math.PI * 2.0) * i / segmentCount;
-                double angle2 = (Math.PI * 2.0) * (i + 1) / segmentCount;
+        UnitCircle unit = unitCircle(segmentCount);
+        double[] cos = unit.cos();
+        double[] sin = unit.sin();
 
-                float innerX1 = (float) (center.x + Math.cos(angle1) * innerRadius);
-                float innerZ1 = (float) (center.z + Math.sin(angle1) * innerRadius);
-                float outerX1 = (float) (center.x + Math.cos(angle1) * outerRadius);
-                float outerZ1 = (float) (center.z + Math.sin(angle1) * outerRadius);
-                float innerX2 = (float) (center.x + Math.cos(angle2) * innerRadius);
-                float innerZ2 = (float) (center.z + Math.sin(angle2) * innerRadius);
-                float outerX2 = (float) (center.x + Math.cos(angle2) * outerRadius);
-                float outerZ2 = (float) (center.z + Math.sin(angle2) * outerRadius);
-                float y = (float) center.y;
+        submitWorldGeometry(matrices, consumer, circleFilledLayer(throughWalls), throughWalls, (entry, buffer) -> {
+            float y = (float) center.y;
+            for (int i = 0; i < segmentCount; i++) {
+                float innerX1 = (float) (center.x + cos[i] * innerRadius);
+                float innerZ1 = (float) (center.z + sin[i] * innerRadius);
+                float outerX1 = (float) (center.x + cos[i] * outerRadius);
+                float outerZ1 = (float) (center.z + sin[i] * outerRadius);
+                float innerX2 = (float) (center.x + cos[i + 1] * innerRadius);
+                float innerZ2 = (float) (center.z + sin[i + 1] * innerRadius);
+                float outerX2 = (float) (center.x + cos[i + 1] * outerRadius);
+                float outerZ2 = (float) (center.z + sin[i + 1] * outerRadius);
 
                 triangle(buffer, entry, innerX1, y, innerZ1, outerX1, y, outerZ1, outerX2, y, outerZ2, color);
                 triangle(buffer, entry, innerX1, y, innerZ1, outerX2, y, outerZ2, innerX2, y, innerZ2, color);
@@ -255,6 +263,24 @@ public class WorldRenderUtils {
             }
         });
         matrices.popPose();
+    }
+
+    /** cos/sin of {@code 2π·i/segments} for i in [0, segments], computed exactly as the per-vertex formula did. */
+    private record UnitCircle(double[] cos, double[] sin) {}
+
+    private static final Map<Integer, UnitCircle> UNIT_CIRCLES = new ConcurrentHashMap<>();
+
+    private static @NotNull UnitCircle unitCircle(int segments) {
+        return UNIT_CIRCLES.computeIfAbsent(segments, count -> {
+            double[] cos = new double[count + 1];
+            double[] sin = new double[count + 1];
+            for (int i = 0; i <= count; i++) {
+                double angle = (Math.PI * 2.0) * i / count;
+                cos[i] = Math.cos(angle);
+                sin[i] = Math.sin(angle);
+            }
+            return new UnitCircle(cos, sin);
+        });
     }
 
     public static void drawThickSquareOutline(
@@ -311,18 +337,19 @@ public class WorldRenderUtils {
         Vec3 camPos = camera.pos;
         matrices.translate(-camPos.x, -camPos.y, -camPos.z);
 
+        UnitCircle unit = unitCircle(segmentCount);
+        double[] cos = unit.cos();
+        double[] sin = unit.sin();
+
         submitWorldGeometry(matrices, consumer, filledLayer(throughWalls), throughWalls, (entry, buffer) -> {
             float minY = (float) center.y;
             float maxY = minY + height;
 
             for (int i = 0; i < segmentCount; i++) {
-                double angle1 = (Math.PI * 2.0) * i / segmentCount;
-                double angle2 = (Math.PI * 2.0) * (i + 1) / segmentCount;
-
-                float x1 = (float) (center.x + Math.cos(angle1) * radius);
-                float z1 = (float) (center.z + Math.sin(angle1) * radius);
-                float x2 = (float) (center.x + Math.cos(angle2) * radius);
-                float z2 = (float) (center.z + Math.sin(angle2) * radius);
+                float x1 = (float) (center.x + cos[i] * radius);
+                float z1 = (float) (center.z + sin[i] * radius);
+                float x2 = (float) (center.x + cos[i + 1] * radius);
+                float z2 = (float) (center.z + sin[i + 1] * radius);
 
                 quad(buffer, entry,
                         x1, minY, z1,
@@ -416,14 +443,17 @@ public class WorldRenderUtils {
         matrices.pushPose();
         translateBillboard(matrices, camera, center);
 
+        UnitCircle unit = unitCircle(segmentCount);
+        double[] cos = unit.cos();
+        double[] sin = unit.sin();
+
         submitTransformedWorldGeometry(matrices, consumer, circleOutlineLayer(throughWalls), throughWalls, (entry, buffer) -> {
             for (int i = 0; i <= segmentCount; i++) {
-                double angle = (Math.PI * 2.0) * i / segmentCount;
                 lineVertex(
                         buffer,
                         entry,
-                        (float) (Math.cos(angle) * radius),
-                        (float) (Math.sin(angle) * radius),
+                        (float) (cos[i] * radius),
+                        (float) (sin[i] * radius),
                         color
                 );
             }
@@ -452,19 +482,20 @@ public class WorldRenderUtils {
         matrices.pushPose();
         translateBillboard(matrices, camera, center);
 
+        UnitCircle unit = unitCircle(segmentCount);
+        double[] cos = unit.cos();
+        double[] sin = unit.sin();
+
         submitTransformedWorldGeometry(matrices, consumer, circleFilledLayer(throughWalls), throughWalls, (entry, buffer) -> {
             for (int i = 0; i < segmentCount; i++) {
-                double angle1 = (Math.PI * 2.0) * i / segmentCount;
-                double angle2 = (Math.PI * 2.0) * (i + 1) / segmentCount;
-
-                float innerX1 = (float) (Math.cos(angle1) * innerRadius);
-                float innerY1 = (float) (Math.sin(angle1) * innerRadius);
-                float outerX1 = (float) (Math.cos(angle1) * outerRadius);
-                float outerY1 = (float) (Math.sin(angle1) * outerRadius);
-                float innerX2 = (float) (Math.cos(angle2) * innerRadius);
-                float innerY2 = (float) (Math.sin(angle2) * innerRadius);
-                float outerX2 = (float) (Math.cos(angle2) * outerRadius);
-                float outerY2 = (float) (Math.sin(angle2) * outerRadius);
+                float innerX1 = (float) (cos[i] * innerRadius);
+                float innerY1 = (float) (sin[i] * innerRadius);
+                float outerX1 = (float) (cos[i] * outerRadius);
+                float outerY1 = (float) (sin[i] * outerRadius);
+                float innerX2 = (float) (cos[i + 1] * innerRadius);
+                float innerY2 = (float) (sin[i + 1] * innerRadius);
+                float outerX2 = (float) (cos[i + 1] * outerRadius);
+                float outerY2 = (float) (sin[i + 1] * outerRadius);
 
                 triangle(buffer, entry, innerX1, innerY1, 0.0f, outerX1, outerY1, 0.0f, outerX2, outerY2, 0.0f, color);
                 triangle(buffer, entry, innerX1, innerY1, 0.0f, outerX2, outerY2, 0.0f, innerX2, innerY2, 0.0f, color);

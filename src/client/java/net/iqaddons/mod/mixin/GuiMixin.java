@@ -5,6 +5,8 @@ import net.iqaddons.mod.events.EventBus;
 import net.iqaddons.mod.events.impl.ActionBarReceivedEvent;
 import net.iqaddons.mod.events.impl.HudRenderEvent;
 import net.iqaddons.mod.events.impl.TitleReceivedEvent;
+import net.iqaddons.mod.hud.nano.IqHudNanoRenderer;
+import net.iqaddons.mod.nanovg.IqNanoVg;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Hud;
 import net.minecraft.client.DeltaTracker;
@@ -57,6 +59,7 @@ public abstract class GuiMixin {
                 width,
                 height
         ));
+        if (IqNanoVg.isVulkan()) IqHudNanoRenderer.renderCurrentHudNative(minecraft, context);
     }
 
     @Inject(method = "setOverlayMessage", at = @At("HEAD"))

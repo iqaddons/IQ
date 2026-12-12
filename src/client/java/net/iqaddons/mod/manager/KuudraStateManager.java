@@ -12,6 +12,7 @@ import net.iqaddons.mod.model.kuudra.KuudraBossInfo;
 import net.iqaddons.mod.model.kuudra.KuudraContext;
 import net.iqaddons.mod.model.kuudra.KuudraPhase;
 import net.iqaddons.mod.model.kuudra.KuudraTier;
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import net.iqaddons.mod.model.kuudra.validator.KuudraStateValidator;
 import net.iqaddons.mod.utils.KuudraLocationUtil;
 import net.iqaddons.mod.utils.ScoreboardUtils;
@@ -325,7 +326,8 @@ public final class KuudraStateManager extends SubscriptionOwner {
     }
 
     private boolean isInstanceTransferMessage(@NotNull String message) {
-        return message.contains("Sending to server") || message.contains("Starting in 4 seconds...");
+        return KuudraChatTriggers.isSystemLineContaining(message, "Sending to server")
+                || KuudraChatTriggers.isSystemLineContaining(message, "Starting in 4 seconds...");
     }
 
     private boolean isDefeatMessage(@NotNull String message) {

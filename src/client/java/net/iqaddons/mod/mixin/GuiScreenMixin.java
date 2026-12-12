@@ -6,9 +6,7 @@ import net.iqaddons.mod.nanovg.IqNanoVg;
 import net.iqaddons.mod.nanovg.IqNanoVgConfiguration;
 import net.iqaddons.mod.nanovg.IqNanoVgRenderable;
 import net.minecraft.client.gui.Gui;
-import net.minecraft.client.gui.screens.AlertScreen;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.Component;
 import org.jetbrains.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -27,9 +25,9 @@ public abstract class GuiScreenMixin {
         if (newScreen instanceof IqNanoVgRenderable && !IqNanoVg.isSupported()) {
             Gui gui = (Gui) (Object) this;
             Screen previous = screen();
-            gui.setScreen(new AlertScreen(() -> gui.setScreen(previous),
-                    Component.literal("IQ requires OpenGL"),
-                    Component.literal("Select OpenGL in Minecraft's video settings and restart the game to use the IQ interface.")));
+            // Never return to another IQ NanoVG screen: it would show this alert again.
+            Screen back = previous instanceof IqNanoVgRenderable ? null : previous;
+            gui.setScreen(IqNanoVg.unsupportedScreen(() -> gui.setScreen(back)));
             ci.cancel();
             return;
         }

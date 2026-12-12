@@ -21,6 +21,7 @@ import net.iqaddons.mod.model.pearl.PearlWaypoint;
 import net.iqaddons.mod.model.pearl.WaypointArea;
 import net.iqaddons.mod.utils.AreaDetectionUtil;
 import net.iqaddons.mod.utils.BoundingBox2D;
+import net.iqaddons.mod.utils.ServerTickClock;
 import net.iqaddons.mod.utils.pearl.PearlTrajectorySolver;
 import net.iqaddons.mod.utils.render.RenderColor;
 import net.minecraft.network.chat.Component;
@@ -46,8 +47,6 @@ public class PearlWaypointFeature extends KuudraFeature {
     private static final float MIN_WAYPOINT_SIZE = 0.05f;
     private static final double PEARL_LAUNCH_EYE_Y_OFFSET = -0.10000000149011612;
     private static final double FLAT_SERVER_LAUNCH_Y_OFFSET = 1.5;
-    private static final double TRAJECTORY_RENDER_Y_OFFSET = 0.05;
-    private static final double TRAJECTORY_RENDER_Y_SPREAD = 1.04;
     private static final double TIMER_TEXT_GAP = 0.18;
     private static final double TIMER_TEXT_ABOVE_EXTRA_GAP = 0.22;
     private static final Vec3 WORLD_UP = new Vec3(0.0, 1.0, 0.0);
@@ -72,7 +71,10 @@ public class PearlWaypointFeature extends KuudraFeature {
 
     private final AreaDetectionUtil areaDetection;
     private final SupplyStateManager supplyState = SupplyStateManager.get();
+    private final ServerTickClock serverClock = new ServerTickClock();
     private final Set<String> alertedWaypoints = new HashSet<>();
+    // Waypoints that reached READY in this pickup; they stay READY so a late resync cannot undo it.
+    private final Set<String> readyWaypoints = new HashSet<>();
     private List<WaypointArea> loadedAreas = List.of();
 
     private int lastSupplyProgress = 0;
@@ -100,14 +102,15 @@ public class PearlWaypointFeature extends KuudraFeature {
 
         subscribe(ClientTickEvent.class, this::onTick);
         subscribe(WorldRenderEvent.class, this::onRender);
-        subscribe(SupplyProgressEvent.class, this::onSupplyProgress);
+        // Supply events arrive on the network thread; queue them behind the pings received before them.
+        subscribe(SupplyProgressEvent.class, event -> mc.execute(() -> onSupplyProgress(event)));
         subscribe(SupplyDropEvent.class, event -> {
-            if (isLocalPlayer(event.playerName())) resetState();
+            if (isLocalPlayer(event.playerName())) mc.execute(this::resetState);
         });
         subscribe(SupplyPlaceEvent.class, event -> {
-            if (isLocalPlayer(event.playerName())) resetState();
+            if (isLocalPlayer(event.playerName())) mc.execute(this::resetState);
         });
-        subscribe(SupplyPickupEvent.class, event -> resetState());
+        subscribe(SupplyPickupEvent.class, event -> mc.execute(this::resetState));
 
         resetState();
         log.info("Pearl waypoints activated with {} areas", areas.size());
@@ -121,13 +124,15 @@ public class PearlWaypointFeature extends KuudraFeature {
     }
 
     private void onTick(@NotNull ClientTickEvent event) {
+        // Posted once per server ping: tells the timer clock the server is still ticking.
+        serverClock.onServerTick(System.currentTimeMillis());
         if (!event.isInGame()) return;
         lastTick = event.tickCount();
         if (event.isNthTick(AREA_CHECK_INTERVAL)) {
             areaDetection.update();
         }
 
-        long now = System.currentTimeMillis();
+        long now = nowMs();
         if (lastPickupProgressMs > 0L && now - lastPickupProgressMs > PICKUP_PROGRESS_TIMEOUT_MS) {
             clearPickupState();
         }
@@ -141,11 +146,13 @@ public class PearlWaypointFeature extends KuudraFeature {
         int previousIndex = lastSupplyProgressIndex;
         lastSupplyProgressIndex = getProgressIndex(lastSupplyProgress);
 
-        long now = System.currentTimeMillis();
+        long now = nowMs();
         lastPickupProgressMs = now;
         if (lastSupplyProgress <= 0 || supplyProgressStartMs < 0L) {
             readyStartedMs = -1L;
             alertedWaypoints.clear();
+            readyWaypoints.clear();
+            serverClock.cancelAdjust();
         }
 
         if (lastSupplyProgress <= 0) {
@@ -153,7 +160,13 @@ public class PearlWaypointFeature extends KuudraFeature {
         } else if (lastSupplyProgressIndex >= 0
                 && (supplyProgressStartMs < 0 || previousIndex != lastSupplyProgressIndex)
         ) {
-            supplyProgressStartMs = now - getProgressElapsedMs(lastSupplyProgressIndex);
+            long serverElapsedMs = getProgressElapsedMs(lastSupplyProgressIndex);
+            if (supplyProgressStartMs < 0) {
+                supplyProgressStartMs = now - serverElapsedMs;
+            } else {
+                // Ease toward the server instead of jumping, so the countdown never skips or goes back.
+                serverClock.adjust(serverElapsedMs - (now - supplyProgressStartMs), System.currentTimeMillis());
+            }
         }
     }
 
@@ -256,18 +269,9 @@ public class PearlWaypointFeature extends KuudraFeature {
             @NotNull Vec3 origin,
             @NotNull Vec3 target
     ) {
-        if (waypoint.trajectoryType() == PearlTrajectoryType.FLAT) {
-            return PearlTrajectorySolver.solveFlatForDisplay(origin, target, mc.level, mc.player,
-                    isSquareLongFlatWaypoint(area, waypoint));
-        }
-
-        return PearlTrajectorySolver.solve(
-                origin,
-                target,
-                waypoint.trajectoryType(),
-                mc.level,
-                mc.player
-        );
+        // Shared with the aim/throw helpers so they aim exactly at this marker.
+        return PearlTrajectorySolver.solveWaypointMarker(
+                mc.player.position(), target, waypoint.trajectoryType(), mc.player.isShiftKeyDown());
     }
 
     private @NotNull Vec3 applyFlatAreaYOffset(
@@ -307,19 +311,6 @@ public class PearlWaypointFeature extends KuudraFeature {
         return eyePosition.add(direction.scale(renderDistance));
     }
 
-    private boolean isSquareLongFlatWaypoint(@NotNull WaypointArea area, @NotNull PearlWaypoint waypoint) {
-        String label = waypoint.label().toLowerCase(Locale.ROOT);
-        return area.name().equalsIgnoreCase("square")
-                && waypoint.trajectoryType() == PearlTrajectoryType.FLAT
-                && (label.equals("square - triangle") || label.equals("square - shop"));
-    }
-
-    private double getAdjustedTrajectoryRenderY(@NotNull Vec3 columnTarget, double rawY) {
-        return columnTarget.y
-                + ((rawY - columnTarget.y) * TRAJECTORY_RENDER_Y_SPREAD)
-                + TRAJECTORY_RENDER_Y_OFFSET;
-    }
-
     private @NotNull Vec3 getPileBeaconColumnTarget(@NotNull PearlWaypoint waypoint) {
         return waypoint.target().add(PILE_BEACON_CENTER_OFFSET, PILE_BEACON_TARGET_Y_OFFSET, PILE_BEACON_CENTER_OFFSET);
     }
@@ -329,10 +320,7 @@ public class PearlWaypointFeature extends KuudraFeature {
     }
 
     private @NotNull Vec3 getPearlSpawnPosition(@NotNull PearlTrajectoryType type) {
-        if (type == PearlTrajectoryType.FLAT) {
-            return mc.player.position().add(0.0, FLAT_SERVER_LAUNCH_Y_OFFSET, 0.0);
-        }
-        return mc.player.getEyePosition().add(0.0, PEARL_LAUNCH_EYE_Y_OFFSET, 0.0);
+        return mc.player.position().add(0.0, FLAT_SERVER_LAUNCH_Y_OFFSET, 0.0);
     }
 
     private void renderWaypoint(
@@ -343,7 +331,7 @@ public class PearlWaypointFeature extends KuudraFeature {
     ) {
         float size = getAdjustedSize(waypoint);
         Vec3 target = applyFlatAreaYOffset(area, waypoint, getMarkerRenderCenter(renderData, size));
-        if (waypoint.trajectoryType() == PearlTrajectoryType.FLAT && renderData.direction() != null
+        if (renderData.direction() != null
                 && mc.options.getCameraType().isFirstPerson()) {
             // Anchor to the rendered camera, including interpolation and crouch transitions.
             double distance = waypoint.projectionDistance() > 0.0 ? waypoint.projectionDistance() : 13.0;
@@ -357,13 +345,19 @@ public class PearlWaypointFeature extends KuudraFeature {
         TimerState timer = renderData.trajectory()
                 ? getTrajectoryTimer(waypoint, renderData.flightTicks())
                 : getProgressTimer(waypoint);
+        String waypointKey = area.name() + ":" + waypoint.label() + ":" + waypoint.target();
+        if (timer.ready()) {
+            readyWaypoints.add(waypointKey);
+        } else if (isPickingSupply() && readyWaypoints.contains(waypointKey)) {
+            timer = TimerState.ready("READY");
+        }
 
         if (timer.ready() && PhaseOneConfig.PearlWaypointsConfig.pearlThrowAlert && waypoint.alert()) {
             color = new RenderColor(0, 255, 0, 0xff);
             if (readyStartedMs < 0L) {
-                readyStartedMs = System.currentTimeMillis();
+                readyStartedMs = nowMs();
             }
-            playAlertOnce(area.name() + ":" + waypoint.label() + ":" + waypoint.target());
+            playAlertOnce(waypointKey);
         }
 
         renderShape(event, box, target, size, color);
@@ -476,8 +470,12 @@ public class PearlWaypointFeature extends KuudraFeature {
         }
 
         long remainingMs = getRemainingTimerMs(targetIndex);
-        if (remainingMs <= 0L) {
+        if (remainingMs < 0L) {
             return TimerState.staticOnly();
+        }
+        if (remainingMs == 0L) {
+            // Time is up but the title for this step has not arrived yet: show READY instead of a blank gap.
+            return TimerState.ready("READY");
         }
 
         return TimerState.countdown(formatTimerText(remainingMs), getPearlTimerColor(remainingMs, getProgressElapsedMs(targetIndex)));
@@ -610,7 +608,7 @@ public class PearlWaypointFeature extends KuudraFeature {
 
         long targetTimeMs = getProgressElapsedMs(targetIndex);
         long remainingMs = targetTimeMs - getServerSyncedElapsedMs();
-        return remainingMs > 0 ? remainingMs : -1L;
+        return Math.max(0L, remainingMs);
     }
 
     private long getServerSyncedElapsedMs() {
@@ -618,7 +616,7 @@ public class PearlWaypointFeature extends KuudraFeature {
             return 0L;
         }
 
-        return Math.max(0L, System.currentTimeMillis() - supplyProgressStartMs);
+        return Math.max(0L, nowMs() - supplyProgressStartMs);
     }
 
     private @NotNull RenderColor getPearlTimerColor(long remainingMs, long totalMs) {
@@ -708,11 +706,17 @@ public class PearlWaypointFeature extends KuudraFeature {
         lastPickupProgressMs = -1L;
         readyStartedMs = -1L;
         alertedWaypoints.clear();
+        readyWaypoints.clear();
+        serverClock.cancelAdjust();
+    }
+
+    private long nowMs() {
+        return serverClock.millis(System.currentTimeMillis());
     }
 
     private boolean isPickingSupply() {
         return lastPickupProgressMs > 0L
-                && System.currentTimeMillis() - lastPickupProgressMs <= PICKUP_PROGRESS_TIMEOUT_MS;
+                && nowMs() - lastPickupProgressMs <= PICKUP_PROGRESS_TIMEOUT_MS;
     }
 
     private void clearPickupState() {
@@ -722,6 +726,8 @@ public class PearlWaypointFeature extends KuudraFeature {
         lastPickupProgressMs = -1L;
         readyStartedMs = -1L;
         alertedWaypoints.clear();
+        readyWaypoints.clear();
+        serverClock.cancelAdjust();
     }
 
     public void reloadConfig() {

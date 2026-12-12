@@ -68,6 +68,16 @@ public class SupplyPlacementEfficiencyFeature extends KuudraFeature {
         return "VERY LATE!";
     }
 
+    /** Legacy color for a placement delay, matching the tiers of {@link #getEfficiencyRating(double)}. */
+    public static @NotNull String getEfficiencyColor(double elapsedSeconds) {
+        if (elapsedSeconds <= 0.10) return "§5";
+        if (elapsedSeconds <= 0.30) return "§9";
+        if (elapsedSeconds <= 0.50) return "§a";
+        if (elapsedSeconds <= 0.70) return "§2";
+        if (elapsedSeconds <= 1.00) return "§e";
+        return "§c";
+    }
+
     private void onSupplyDrop(@NotNull SupplyDropEvent event) {
         if (isLocalPlayer(event.playerName())) {
             lastPickupMillis = -1L;

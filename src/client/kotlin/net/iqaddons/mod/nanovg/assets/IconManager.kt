@@ -179,6 +179,28 @@ class IconManager {
             moveTo(19f, 5f); lineTo(21f, 3f)
             moveTo(14.5f, 9.5f); lineTo(21f, 3f)
         })
+        put("globe", path {
+            // outer circle
+            moveTo(22f, 12f)
+            cubicTo(22f, 17.52f, 17.52f, 22f, 12f, 22f)
+            cubicTo(6.48f, 22f, 2f, 17.52f, 2f, 12f)
+            cubicTo(2f, 6.48f, 6.48f, 2f, 12f, 2f)
+            cubicTo(17.52f, 2f, 22f, 6.48f, 22f, 12f)
+            // meridian
+            moveTo(12f, 2f)
+            cubicTo(9.2f, 4.9f, 7.6f, 8.4f, 7.6f, 12f)
+            cubicTo(7.6f, 15.6f, 9.2f, 19.1f, 12f, 22f)
+            cubicTo(14.8f, 19.1f, 16.4f, 15.6f, 16.4f, 12f)
+            cubicTo(16.4f, 8.4f, 14.8f, 4.9f, 12f, 2f)
+            // equator
+            moveTo(2f, 12f); lineTo(22f, 12f)
+        })
+        put("layout", path {
+            moveTo(3f, 3f); lineTo(10f, 3f); lineTo(10f, 12f); lineTo(3f, 12f); lineTo(3f, 3f)
+            moveTo(14f, 3f); lineTo(21f, 3f); lineTo(21f, 8f); lineTo(14f, 8f); lineTo(14f, 3f)
+            moveTo(14f, 12f); lineTo(21f, 12f); lineTo(21f, 21f); lineTo(14f, 21f); lineTo(14f, 12f)
+            moveTo(3f, 16f); lineTo(10f, 16f); lineTo(10f, 21f); lineTo(3f, 21f); lineTo(3f, 16f)
+        })
         put("shield-crack", path {
             moveTo(12f, 22f)
             cubicTo(12f, 22f, 20f, 18f, 20f, 11f)

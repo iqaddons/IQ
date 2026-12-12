@@ -167,6 +167,11 @@ public class StringUtils {
         return stripped.toString();
     }
 
+    /** Plain text used for matching item names and chat, including non-breaking spaces. */
+    public static @NotNull String plainText(@NotNull String text) {
+        return stripFormatting(text).replace(' ', ' ').strip();
+    }
+
     public static @NotNull String digitsOnly(@NotNull String value) {
         StringBuilder digits = new StringBuilder(value.length());
         for (int index = 0; index < value.length(); index++) {

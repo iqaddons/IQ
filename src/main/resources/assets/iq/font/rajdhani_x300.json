@@ -1,0 +1,15 @@
+{
+  "providers": [
+    {
+      "file": "iq:rajdhani_regular.ttf",
+      "oversample": 3,
+      "type": "ttf",
+      "size": 16,
+      "shift": [0, 0]
+    },
+    {
+      "id": "minecraft:default",
+      "type": "reference"
+    }
+  ]
+}

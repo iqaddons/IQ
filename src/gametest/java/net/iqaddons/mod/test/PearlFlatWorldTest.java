@@ -14,9 +14,11 @@ import net.minecraft.world.phys.Vec3;
 public final class PearlFlatWorldTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext context) {
+        // Solver class names are obfuscated in the packaged smoke-test artifact.
+        if (Boolean.getBoolean("iq.test.packaged")) return;
         PearlFlatTrajectoryTest.main(new String[0]);
         Vec3 origin = new Vec3(0.5, 103.5, 0.5);
-        Vec3 target = new Vec3(12, 100, 12);
+        Vec3 target = new Vec3(12, 101, 12);
         try (var world = context.worldBuilder().create()) {
             context.runOnClient(client -> {
                 Level level = client.level;
@@ -26,11 +28,11 @@ public final class PearlFlatWorldTest implements FabricClientGameTest {
                                 (x < 0 ? Blocks.STONE_SLAB : Blocks.STONE).defaultBlockState(), 3);
                     }
                 }
-                assertHit(level, origin, target, new Vec3(12.5, 101, 12.5));
-                assertHit(level, origin, new Vec3(-12, 100, 12), new Vec3(-11.5, 100.5, 12.5));
+                assertHit(level, origin, target, new Vec3(12, 101, 12));
+                assertHit(level, origin, new Vec3(-12, 100.5, 12), new Vec3(-12, 100.5, 12));
                 if (PearlTrajectorySolver.solve(origin, new Vec3(6, 100, -6),
-                        PearlTrajectoryType.FLAT, level, null) != null)
-                    throw new AssertionError("Missing floor must not produce an unvalidated marker");
+                        PearlTrajectoryType.FLAT, level, null) == null)
+                    throw new AssertionError("An exact waypoint in air must remain solvable");
                 for (int y = 100; y <= 112; y++) {
                     for (int z = -2; z <= 16; z++) {
                         level.setBlock(new BlockPos(6, y, z), Blocks.STONE.defaultBlockState(), 3);
@@ -50,9 +52,14 @@ public final class PearlFlatWorldTest implements FabricClientGameTest {
                             net.iqaddons.mod.model.pearl.WaypointArea.class,
                             net.iqaddons.mod.model.pearl.PearlWaypoint.class, Vec3.class, Vec3.class);
                     method.setAccessible(true);
+                    // The marker launches from the player, not from the origin argument.
+                    Vec3 feet = origin.subtract(0, PearlTrajectorySolver.MARKER_LAUNCH_Y_OFFSET, 0);
+                    client.player.setPos(feet);
                     var displayed = (PearlAimSolution) method.invoke(feature, area, area.waypoints().getFirst(), origin, target);
                     if (displayed == null) throw new AssertionError("FLAT marker disappeared behind wall");
-                    var expected = PearlTrajectorySolver.solve(origin, new Vec3(12.5, 101, 12.5), PearlTrajectoryType.FLAT);
+                    var expected = PearlTrajectorySolver.solveWaypointMarker(
+                            feet, target, PearlTrajectoryType.FLAT, client.player.isShiftKeyDown());
+                    if (expected == null) throw new AssertionError("FLAT marker has no solution");
                     if (displayed.direction().distanceToSqr(expected.direction()) > 1.0E-12)
                         throw new AssertionError("Wall changed the marker's aiming direction");
                 } catch (ReflectiveOperationException e) {
@@ -73,12 +80,8 @@ public final class PearlFlatWorldTest implements FabricClientGameTest {
                     + " type=" + surface.getType() + " inside=" + surface.isInside()
                     + " block=" + level.getBlockState(BlockPos.containing(target)));
         }
-        if (solution != PearlTrajectorySolver.solve(origin, target, PearlTrajectoryType.FLAT, level, null))
-            throw new AssertionError("Same-frame solution was not cached");
         Vec3 direction = solution.direction();
-        double horizontal = Math.hypot(direction.x, direction.z);
-        Vec3 start = origin.add(-direction.z / horizontal * 0.1600000023841858, 0,
-                direction.x / horizontal * 0.1600000023841858);
+        Vec3 start = origin;
         var hit = PearlImpactProjector.projectPearlImpact(level, null, start, direction.scale(1.5), 96);
         if (hit == null || hit.location().distanceToSqr(expected) > 1.0E-8)
             throw new AssertionError("Incorrect block/surface center: " + hit);

@@ -1,5 +1,6 @@
 package net.iqaddons.mod.config.categories;
 
+import net.iqaddons.mod.config.SubOptionOf;
 import com.teamresourceful.resourcefulconfig.api.annotations.*;
 import net.iqaddons.mod.utils.TextColor;
 import net.iqaddons.mod.utils.render.WorldRenderUtils;
@@ -11,8 +12,7 @@ import java.awt.*;
 )
 public class PhaseTwoConfig {
 
-    @ConfigOption.Separator("Build Widgets")
-
+    @ConfigOption.Separator("Overlays")
     @ConfigEntry(
             id = "freshTimers",
             translation = "Fresh Times"
@@ -26,6 +26,7 @@ public class PhaseTwoConfig {
     )
     @ConfigOption.Select
     @Comment("Choose the color used for the Fresh Times title")
+    @SubOptionOf("freshTimers")
     public static TextColor freshTimesTitleColor = TextColor.AQUA;
 
     @ConfigEntry(
@@ -40,6 +41,7 @@ public class PhaseTwoConfig {
             translation = "Build Progress Style"
     )
     @Comment("Choose the build progress overlay style: ")
+    @SubOptionOf("buildProgressOverlay")
     public static boolean simpleBuildProgressOverlay = true;
 
     @ConfigEntry(
@@ -48,6 +50,13 @@ public class PhaseTwoConfig {
     )
     @Comment("Show a countdown for when the build starts during the phase animation")
     public static boolean buildStartCountdownOverlay = true;
+
+    @ConfigEntry(
+            id = "freshCountdown",
+            translation = "Fresh Countdown"
+    )
+    @Comment("Displays a countdown above players who freshed during build")
+    public static boolean freshCountdown = true;
 
     @ConfigEntry(
             id = "fireVeilOverlay",
@@ -62,6 +71,117 @@ public class PhaseTwoConfig {
     )
     @Comment("Customize Fire Veil Wand render, countdown, and recast sound")
     public static final FireVeilOverlayConfig fireVeilOverlayConfig = new FireVeilOverlayConfig();
+
+    @ConfigOption.Separator("Waypoints")
+    @ConfigEntry(
+            id = "buildHelper",
+            translation = "Build Helper"
+    )
+    @Comment("Render some helpful holograms during the build phase")
+    public static boolean buildHelper = true;
+
+    @ConfigEntry(
+            id = "buildWaypointsOpacity",
+            translation = "Build Helper Opacity"
+    )
+    @ConfigOption.Range(min = 0, max = 1)
+    @ConfigOption.Slider
+    @Comment("Change the opacity of the build helper holograms")
+    @SubOptionOf("buildHelper")
+    public static float buildHelperOpacity = 0.3f;
+
+    @ConfigEntry(
+            id = "buildHelperOnSuppliesDone",
+            translation = "Show Piles On Supplies Done"
+    )
+    @Comment("Render the block at the base of each build pile as soon as the 6/6 supplies are placed, before the build starts")
+    @SubOptionOf("buildHelper")
+    public static boolean buildHelperOnSuppliesDone = true;
+
+    @ConfigEntry(
+            id = "buildHelperSuppliesDoneColor",
+            translation = "Supplies Done Block Color"
+    )
+    @ConfigOption.Color(alpha = false)
+    @Comment("Color of the pile blocks shown after the 6/6 supplies. Uses Build Helper Opacity")
+    @SubOptionOf("buildHelper")
+    public static int buildHelperSuppliesDoneColor = new Color(168, 0, 0).getRGB();
+
+    @ConfigEntry(
+            id = "hideDefaultBuildPileText",
+            translation = "Hide Default Build Pile Text"
+    )
+    @Comment("Hide Kuudra's default pile text while IQ build overlay is active")
+    public static boolean hideDefaultBuildPileText = true;
+
+    @ConfigEntry(
+            id = "hideDefaultBuildPileTextConfig",
+            translation = "Hide Default Build Pile Text Config"
+    )
+    @Comment("Choose which pile text elements to hide")
+    public static final HideDefaultBuildPileTextConfig hideDefaultBuildPileTextConfig = new HideDefaultBuildPileTextConfig();
+
+    @ConfigOption.Separator("Highlights")
+    @ConfigEntry(
+            id = "teamHighlight",
+            translation = "Team Highlight"
+    )
+    @Comment("Enable this to highlight all teammates from the start of the run")
+    public static boolean teamHighlight = true;
+
+    @ConfigEntry(
+            id = "teamHighlightColor",
+            translation = "Team Highlight Color"
+    )
+    @ConfigOption.Color(alpha = true)
+    @Comment("Change the color of the teammate highlight")
+    @SubOptionOf("teamHighlight")
+    public static int teamHighlightColor = new Color(67, 179, 29, 209).getRGB();
+
+    @ConfigEntry(
+            id = "freshHighlightIndependent",
+            translation = "Fresh Highlight"
+    )
+    @Comment("Highlight teammates when they fresh for 10 seconds")
+    public static boolean freshHighlightIndependent = true;
+
+    @ConfigEntry(
+            id = "freshHighlightColor",
+            translation = "Fresh Highlight Color"
+    )
+    @ConfigOption.Color(alpha = true)
+    @Comment("Color to use when highlighting freshers")
+    @SubOptionOf("freshHighlightIndependent")
+    public static int freshHighlightColor = new Color(0.0f, 0.964f, 1.0f).getRGB();
+
+    @ConfigEntry(
+            id = "elleHighlightConfig",
+            translation = "Elle Highlight Config"
+    )
+    @Comment("Configure the Elle highlight feature")
+    public static final ElleConfig elleConfig = new ElleConfig();
+
+    @ConfigOption.Separator("Chat and Sounds")
+    @ConfigEntry(
+            id = "freshMessage",
+            translation = "Fresh Message"
+    )
+    @Comment("Send a party message when you fresh")
+    public static boolean freshMessage = true;
+
+    @ConfigEntry(
+            id = "cleanBallistaBuildSounds",
+            translation = "Clean Ballista Build Sounds"
+    )
+    @Comment("Disable most of sounds during build for a cleaner audio experience")
+    public static boolean cleanBallistaSounds = false;
+
+    @ConfigEntry(
+            id = "replaceBallistaBuildSound",
+            translation = "Replace Ballista Build Sound"
+    )
+    @Comment("Replace the default ballista build sound while in build phase")
+    public static boolean replaceBallistaBuildSound = false;
 
     @ConfigObject
     public static class FireVeilOverlayConfig {
@@ -102,107 +222,6 @@ public class PhaseTwoConfig {
         @Comment("Play a loud pling when Fire Veil Wand is ready to recast")
         public static boolean soundWhenRecast = true;
     }
-
-    @ConfigEntry(
-            id = "freshCountdown",
-            translation = "Fresh Countdown"
-    )
-    @Comment("Displays a countdown above players who freshed during build")
-    public static boolean freshCountdown = true;
-
-
-    @ConfigOption.Separator("Build Waypoints")
-    @ConfigEntry(
-            id = "buildHelper",
-            translation = "Build Helper"
-    )
-    @Comment("Render some helpful holograms during the build phase")
-    public static boolean buildHelper = true;
-
-    @ConfigEntry(
-            id = "buildWaypointsOpacity",
-            translation = "Build Helper Opacity"
-    )
-    @ConfigOption.Range(min = 0, max = 1)
-    @ConfigOption.Slider
-    @Comment("Change the opacity of the build helper holograms")
-    public static float buildHelperOpacity = 0.3f;
-
-    @ConfigEntry(
-            id = "hideDefaultBuildPileText",
-            translation = "Hide Default Build Pile Text"
-    )
-    @Comment("Hide Kuudra's default pile text while IQ build overlay is active")
-    public static boolean hideDefaultBuildPileText = true;
-
-    @ConfigEntry(
-            id = "hideDefaultBuildPileTextConfig",
-            translation = "Hide Default Build Pile Text Config"
-    )
-    @Comment("Choose which pile text elements to hide")
-    public static final HideDefaultBuildPileTextConfig hideDefaultBuildPileTextConfig = new HideDefaultBuildPileTextConfig();
-
-    @ConfigOption.Separator("Build Highlights")
-    @ConfigEntry(
-            id = "teamHighlight",
-            translation = "Team Highlight"
-    )
-    @Comment("Enable this to highlight all teammates from the start of the run")
-    public static boolean teamHighlight = true;
-
-    @ConfigEntry(
-            id = "teamHighlightColor",
-            translation = "Team Highlight Color"
-    )
-    @ConfigOption.Color(alpha = true)
-    @Comment("Change the color of the teammate highlight")
-    public static int teamHighlightColor = new Color(67, 179, 29, 209).getRGB();
-
-    @ConfigEntry(
-            id = "freshHighlightIndependent",
-            translation = "Fresh Highlight"
-    )
-    @Comment("Highlight teammates when they fresh for 10 seconds")
-    public static boolean freshHighlightIndependent = true;
-
-    @ConfigEntry(
-            id = "freshHighlightColor",
-            translation = "Fresh Highlight Color"
-    )
-    @ConfigOption.Color(alpha = true)
-    @Comment("Color to use when highlighting freshers")
-    public static int freshHighlightColor = new Color(0.0f, 0.964f, 1.0f).getRGB();
-
-    @ConfigEntry(
-            id = "elleHighlightConfig",
-            translation = "Elle Highlight Config"
-    )
-    @Comment("Configure the Elle highlight feature")
-    public static final ElleConfig elleConfig = new ElleConfig();
-
-    @ConfigOption.Separator("Build Alerts")
-    @ConfigEntry(
-            id = "freshMessage",
-            translation = "Fresh Message"
-    )
-    @Comment("Send a party message when you fresh")
-    public static boolean freshMessage = true;
-
-    @ConfigOption.Separator("Ballista Sounds")
-
-    @ConfigEntry(
-            id = "cleanBallistaBuildSounds",
-            translation = "Clean Ballista Build Sounds"
-    )
-    @Comment("Disable most of sounds during build for a cleaner audio experience")
-    public static boolean cleanBallistaSounds = false;
-
-    @ConfigEntry(
-            id = "replaceBallistaBuildSound",
-            translation = "Replace Ballista Build Sound"
-    )
-    @Comment("Replace the default ballista build sound while in build phase")
-    public static boolean replaceBallistaBuildSound = false;
 
     @ConfigObject
     public static class ElleConfig {

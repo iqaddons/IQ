@@ -1,11 +1,11 @@
 package net.iqaddons.mod.nanovg.rendering.renderer
 
 import net.iqaddons.mod.nanovg.assets.IconManager
-import net.iqaddons.mod.nanovg.assets.TextureManager
 import net.iqaddons.mod.nanovg.rendering.backend.*
 import net.iqaddons.mod.nanovg.ui.theme.Theme
 import net.iqaddons.mod.nanovg.util.CornerRadius
 import net.iqaddons.mod.nanovg.util.Rect
+import net.iqaddons.mod.render.text.AnimatedBrandingText
 
 /**
  * The object widgets actually hold a reference to during `draw()`.
@@ -19,7 +19,6 @@ import net.iqaddons.mod.nanovg.util.Rect
 class Renderer2D(
     val backend: RenderBackend,
     private val icons: IconManager,
-    private val textures: TextureManager,
 ) {
     fun fillRect(rect: Rect, color: Color, radius: CornerRadius = CornerRadius.ZERO) =
         backend.fillRect(rect, Paint.solid(color), radius)
@@ -35,8 +34,23 @@ class Renderer2D(
         backend.strokeRect(rect, Paint.solid(theme.colors.border), theme.metrics.borderThickness, radius)
     }
 
-    fun text(text: String, x: Float, y: Float, size: Float, color: Color, fontFamily: String, align: TextAlign = TextAlign.LEFT) =
-        backend.drawText(text, net.iqaddons.mod.nanovg.util.Point(x, y), fontFamily, size, color, align)
+    fun text(
+        text: String,
+        x: Float,
+        y: Float,
+        size: Float,
+        color: Color,
+        fontFamily: String,
+        align: TextAlign = TextAlign.LEFT,
+        animateBranding: Boolean = true,
+    ) {
+        val position = net.iqaddons.mod.nanovg.util.Point(x, y)
+        if (animateBranding && AnimatedBrandingText.containsNick(text)) {
+            backend.drawNickText(text, position, fontFamily, size, color, align)
+        } else {
+            backend.drawText(text, position, fontFamily, size, color, align)
+        }
+    }
 
     fun textWidth(text: String, size: Float, fontFamily: String): Float =
         backend.measureText(text, fontFamily, size).width
@@ -52,20 +66,11 @@ class Renderer2D(
     }
 
     fun imageResourceRegion(resourcePath: String, rect: Rect, sourceX: Float, sourceY: Float, sourceWidth: Float, sourceHeight: Float) {
-        val texture = textures.textureFor(resourcePath) ?: return
-        val size = textures.textureSize(resourcePath) ?: return
-        val scaleX = rect.width / sourceWidth
-        val scaleY = rect.height / sourceHeight
-        val imageRect = Rect(
-            rect.x - sourceX * scaleX,
-            rect.y - sourceY * scaleY,
-            size.width * scaleX,
-            size.height * scaleY,
-        )
+        backend.drawImageResourceRegion(resourcePath, rect, sourceX, sourceY, sourceWidth, sourceHeight)
+    }
 
-        withClip(rect) {
-            backend.drawImage(texture, imageRect)
-        }
+    fun imageResource(resourcePath: String, rect: Rect, tint: Color? = null, radius: CornerRadius = CornerRadius.ZERO) {
+        backend.drawImageResource(resourcePath, rect, tint, radius)
     }
 
     inline fun withClip(rect: Rect, block: () -> Unit) {

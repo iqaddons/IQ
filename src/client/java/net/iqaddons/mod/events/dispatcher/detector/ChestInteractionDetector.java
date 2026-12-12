@@ -6,6 +6,7 @@ import net.iqaddons.mod.events.impl.ChatReceivedEvent;
 import net.iqaddons.mod.events.impl.ScreenClickEvent;
 import net.iqaddons.mod.events.impl.skyblock.KuudraChestOpenEvent;
 import net.iqaddons.mod.events.impl.skyblock.KuudraChestRerollEvent;
+import net.iqaddons.mod.model.kuudra.KuudraChatTriggers;
 import net.iqaddons.mod.model.profit.chest.type.ChestType;
 import net.iqaddons.mod.utils.ChestProfitUtil;
 import net.iqaddons.mod.utils.StringUtils;
@@ -89,6 +90,7 @@ public final class ChestInteractionDetector {
 
     public void detect(@NotNull ChatReceivedEvent event, long tickCount, @NotNull Consumer<Event> postEvent) {
         String message = event.getStrippedMessage();
+        if (KuudraChatTriggers.isPlayerChat(message)) return;
         if (!message.contains(PAID_CHEST_REWARDS_MESSAGE) && !message.contains(FREE_CHEST_REWARDS_MESSAGE)) return;
 
         windowStates.values().stream()
